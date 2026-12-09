@@ -1,3 +1,4 @@
+from pathlib import Path
 ﻿from case_linker import find_and_store_case
 import hashlib
 import html
@@ -975,42 +976,6 @@ with col_main_right:
 st.divider()
 st.caption("AI-assisted prototype. Results can be wrong. Not legal advice.")
 
-db_file = Path(__file__).resolve().parent / "scam_cases.db"
-if db_file.exists():
-    with st.expander("ScamKavach Case Intelligence DB (scam_cases.db)"):
-        conn = sqlite3.connect(db_file)
-        cases_rows = conn.execute(
-            "SELECT case_id, created_at, scam_type, risk_level, script_hash, evidence_sha256 FROM cases ORDER BY created_at DESC"
-        ).fetchall()
-        ind_rows = conn.execute(
-            "SELECT case_id, indicator_type, indicator_value FROM indicators ORDER BY id DESC"
-        ).fetchall()
-        conn.close()
-
-        st.markdown("**Cases**")
-        st.dataframe(
-            cases_rows,
-            column_config={
-                0: "case_id",
-                1: "created_at",
-                2: "scam_type",
-                3: "risk_level",
-                4: "script_hash",
-                5: "evidence_sha256",
-            },
-            use_container_width=True,
-        )
-
-        st.markdown("**Extracted Indicators**")
-        st.dataframe(
-            ind_rows,
-            column_config={
-                0: "case_id",
-                1: "indicator_type",
-                2: "indicator_value",
-            },
-            use_container_width=True,
-        )
 
 import json
 import sqlite3
