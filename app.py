@@ -1,3 +1,4 @@
+﻿from case_linker import find_and_store_case
 import hashlib
 import html
 import io
@@ -19,6 +20,8 @@ import streamlit.components.v1 as components
 from analyzer import analyze_message
 from examples import EXAMPLES
 from indicators import extract_indicators
+from case_linker import compute_sha256, find_linked_cases, record_case
+from ocr import extract_text_from_image_bytes
 from masking import mask_sensitive, text_key
 from report import build_report_html
 from rules import check_rules
@@ -502,6 +505,8 @@ defaults = {
     "analyzed_at": None,
     "live_scans": 0,
     "example_choice": "-- choose an example --",
+    "last_source_type": "text",
+    "last_image_sha256": "",
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -594,6 +599,25 @@ with col_main_right:
             key="example_choice",
             on_change=load_example,
         )
+
+        uploaded_shot = st.file_uploader(
+            "Optional: upload a scam screenshot (OCR -> text):",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="scam_screenshot_uploader",
+        )
+        if uploaded_shot is not None:
+            shot_bytes = uploaded_shot.getvalue()
+            st.session_state["last_image_sha256"] = compute_sha256(shot_bytes)
+            if st.button("🔎 Extract Text via OCR", key="run_ocr_btn", use_container_width=True):
+                ocr_res = extract_text_from_image_bytes(shot_bytes)
+                if ocr_res.get("ok") and ocr_res.get("text"):
+                    existing = st.session_state.get("message", "").strip()
+                    combined = f"{existing}\n\n{ocr_res['text']}".strip() if existing else ocr_res["text"]
+                    st.session_state["message"] = combined
+                    st.session_state["last_source_type"] = "screenshot"
+                    st.success("OCR text extracted into the input box.")
+                else:
+                    st.warning(ocr_res.get("error") or "No text could be extracted from the image.")
 
         raw_message = st.text_area(
             "Message Input:",
@@ -783,6 +807,48 @@ with col_main_right:
 
             st.markdown("### Extracted Indicators of Compromise (IOCs)")
             iocs = extract_iocs(payload)
+            ioc_map = {
+                "Links": iocs["urls"],
+                "Phone numbers": iocs["phones"],
+                "UPI IDs": iocs["upis"],
+                "Emails": iocs["emails"],
+            }
+            chat_stages = [
+                s["stage_name"]
+                for s in parse_and_analyze_chat(payload).get("kill_chain_breakdown", [])
+                if s.get("status") == "TRIGGERED"
+            ]
+            src_type = st.session_state.get("last_source_type", "text")
+            hash_target = (
+                st.session_state.get("last_image_sha256")
+                if src_type == "screenshot" and st.session_state.get("last_image_sha256")
+                else payload
+            )
+            recorded = record_case(
+                content_for_hash=hash_target,
+                indicators=ioc_map,
+                source_type=src_type,
+                risk_level=level_short,
+                summary=payload.strip(),
+                rules=[n for n, _ in rules.get("hits", [])],
+                stages=chat_stages,
+            )
+            linked = find_linked_cases(ioc_map, stages=chat_stages)
+            st.caption(f"Recorded in case DB as {recorded['case_id']} (source: {src_type}).")
+            st.markdown("#### 🔗 Linked Cases & Shared Indicators")
+            if linked:
+                for item in linked:
+                    shared_bits = []
+                    if item.get("matched_indicators"):
+                        shared_bits.append("Indicators: " + ", ".join(item["matched_indicators"]))
+                    if item.get("shared_stages"):
+                        shared_bits.append("Stages: " + ", ".join(item["shared_stages"]))
+                    st.info(
+                        f"**{item['case_id']}** ({item.get('risk_level', '')} | {item.get('source_type', '')}) — "
+                        + (" | ".join(shared_bits) if shared_bits else "Prior record")
+                    )
+            else:
+                st.caption("No prior linked cases found yet for these indicators or stages.")
             if any(iocs.values()):
                 if iocs["urls"]:
                     st.error(f"**Target URLs:** {', '.join(iocs['urls'])}")
@@ -908,3 +974,252 @@ with col_main_right:
 
 st.divider()
 st.caption("AI-assisted prototype. Results can be wrong. Not legal advice.")
+
+db_file = Path("scam_cases.db")
+if db_file.exists():
+    with st.expander("ScamKavach Case Intelligence DB (scam_cases.db)"):
+        conn = sqlite3.connect(db_file)
+        cases_rows = conn.execute(
+            "SELECT case_id, created_at, scam_type, risk_level, script_hash, evidence_sha256 FROM cases ORDER BY created_at DESC"
+        ).fetchall()
+        ind_rows = conn.execute(
+            "SELECT case_id, indicator_type, indicator_value FROM indicators ORDER BY id DESC"
+        ).fetchall()
+        conn.close()
+
+        st.markdown("**Cases**")
+        st.dataframe(
+            cases_rows,
+            column_config={
+                0: "case_id",
+                1: "created_at",
+                2: "scam_type",
+                3: "risk_level",
+                4: "script_hash",
+                5: "evidence_sha256",
+            },
+            use_container_width=True,
+        )
+
+        st.markdown("**Extracted Indicators**")
+        st.dataframe(
+            ind_rows,
+            column_config={
+                0: "case_id",
+                1: "indicator_type",
+                2: "indicator_value",
+            },
+            use_container_width=True,
+        )
+
+import json
+import sqlite3
+from pathlib import Path
+
+def _load_case_linker_tables(db_path: Path):
+    if not db_path.exists():
+        return [], []
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        cases_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT
+                    case_id,
+                    created_at,
+                    scam_type,
+                    risk_level,
+                    script_hash,
+                    evidence_sha256,
+                    metadata_json
+                FROM cases
+                ORDER BY created_at DESC
+                """
+            ).fetchall()
+        ]
+        ind_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT
+                    id,
+                    case_id,
+                    indicator_type,
+                    indicator_value
+                FROM indicators
+                ORDER BY id DESC
+                """
+            ).fetchall()
+        ]
+        return cases_rows, ind_rows
+    finally:
+        conn.close()
+
+
+def render_case_linker_interface(db_path: Path = Path(__file__).resolve().parent / "scam_cases.db") -> None:
+    st.subheader("Case Linker Database (scam_cases.db)")
+    cases_rows, ind_rows = _load_case_linker_tables(db_path)
+
+    if not db_path.exists() or not cases_rows:
+        st.info(
+            "No cases recorded in scam_cases.db yet. Run a triage analysis in ScamKavach "
+            "or seed a test case via case_linker.py to populate the database."
+        )
+        return
+
+    all_hashes = [c["script_hash"] for c in cases_rows if c.get("script_hash")]
+    shared_hash_count = len(all_hashes) - len(set(all_hashes))
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Recorded Cases", len(cases_rows))
+    m2.metric("Stored Indicators", len(ind_rows))
+    m3.metric("Repeated Script Hits", max(shared_hash_count, 0))
+
+    f_col1, f_col2, f_col3 = st.columns([2, 1, 1])
+    search_query = f_col1.text_input(
+        "Search Case ID, Indicator, Script Hash, or SHA-256",
+        placeholder="e.g., SK-TEST-001, okicici, 9811122233, or 1d76f60544b81b3c",
+    ).strip().lower()
+
+    risk_options = ["All"] + sorted(
+        {c["risk_level"] for c in cases_rows if c.get("risk_level")}
+    )
+    selected_risk = f_col2.selectbox("Risk Level", risk_options)
+
+    ind_type_options = ["All"] + sorted(
+        {i["indicator_type"] for i in ind_rows if i.get("indicator_type")}
+    )
+    selected_ind_type = f_col3.selectbox("Indicator Type", ind_type_options)
+
+    matching_case_ids_from_ind = {
+        i["case_id"]
+        for i in ind_rows
+        if search_query
+        and (
+            search_query in (i.get("indicator_value") or "").lower()
+            or search_query in (i.get("indicator_type") or "").lower()
+        )
+    }
+
+    filtered_cases = []
+    for c in cases_rows:
+        if selected_risk != "All" and c.get("risk_level") != selected_risk:
+            continue
+        if search_query:
+            haystack = " ".join(
+                [
+                    str(c.get("case_id") or ""),
+                    str(c.get("scam_type") or ""),
+                    str(c.get("risk_level") or ""),
+                    str(c.get("script_hash") or ""),
+                    str(c.get("evidence_sha256") or ""),
+                ]
+            ).lower()
+            if (search_query not in haystack) and (
+                c.get("case_id") not in matching_case_ids_from_ind
+            ):
+                continue
+        filtered_cases.append(c)
+
+    filtered_case_id_set = {c["case_id"] for c in filtered_cases}
+    filtered_indicators = [
+        i
+        for i in ind_rows
+        if i.get("case_id") in filtered_case_id_set
+        and (selected_ind_type == "All" or i.get("indicator_type") == selected_ind_type)
+        and (
+            not search_query
+            or search_query in (i.get("indicator_value") or "").lower()
+            or search_query in (i.get("case_id") or "").lower()
+            or search_query in (i.get("indicator_type") or "").lower()
+        )
+    ]
+
+    tab_cases, tab_iocs, tab_detail = st.tabs(
+        [
+            f"Cases ({len(filtered_cases)})",
+            f"Indicators ({len(filtered_indicators)})",
+            "Case Inspector",
+        ]
+    )
+
+    with tab_cases:
+        st.dataframe(
+            [
+                {
+                    "Case ID": c["case_id"],
+                    "Timestamp (UTC)": c["created_at"],
+                    "Scam Type": c["scam_type"],
+                    "Risk": c["risk_level"],
+                    "Script Hash": c["script_hash"],
+                    "Evidence SHA-256": c["evidence_sha256"],
+                }
+                for c in filtered_cases
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    with tab_iocs:
+        st.dataframe(
+            [
+                {
+                    "Case ID": i["case_id"],
+                    "Indicator Type": i["indicator_type"],
+                    "Normalized Value": i["indicator_value"],
+                }
+                for i in filtered_indicators
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    with tab_detail:
+        case_ids = [c["case_id"] for c in filtered_cases]
+        if case_ids:
+            chosen_id = st.selectbox("Select Case ID to Inspect", case_ids)
+            chosen_case = next(c for c in filtered_cases if c["case_id"] == chosen_id)
+            case_iocs = [i for i in ind_rows if i["case_id"] == chosen_id]
+
+            same_script = [
+                c["case_id"]
+                for c in cases_rows
+                if c["case_id"] != chosen_id
+                and c.get("script_hash")
+                and c.get("script_hash") == chosen_case.get("script_hash")
+            ]
+            chosen_ioc_keys = {
+                (i["indicator_type"], i["indicator_value"]) for i in case_iocs
+            }
+            shared_ioc_cases = sorted(
+                {
+                    other["case_id"]
+                    for other in ind_rows
+                    if other["case_id"] != chosen_id
+                    and (other["indicator_type"], other["indicator_value"])
+                    in chosen_ioc_keys
+                }
+            )
+
+            st.markdown(f"**Case:** `{chosen_case['case_id']}` | **Risk:** `{chosen_case['risk_level']}`")
+            st.caption(
+                f"Script Hash: `{chosen_case['script_hash']}` | "
+                f"Evidence SHA-256: `{chosen_case['evidence_sha256']}`"
+            )
+            st.write("**Linked via Shared Indicators:**", shared_ioc_cases or "None")
+            st.write("**Linked via Script Fingerprint:**", same_script or "None")
+            st.write("**Indicators in This Case:**", case_iocs or "None")
+
+            if chosen_case.get("metadata_json"):
+                try:
+                    st.json(json.loads(chosen_case["metadata_json"]))
+                except Exception:
+                    st.text(chosen_case["metadata_json"])
+
+
+with st.expander("Case Linker Database (scam_cases.db)", expanded=True):
+    render_case_linker_interface(Path(__file__).resolve().parent / "scam_cases.db")
+
+

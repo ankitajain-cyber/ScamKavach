@@ -1,7 +1,7 @@
-﻿.env
-.streamlit/secrets.toml
+﻿scam_cases.db
+*.db
+*.bak
+*.bak*
 __pycache__/
-*.py[cod]
-.venv/
-venv/
-.DS_Store
+*.pyc
+.env
