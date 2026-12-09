@@ -975,7 +975,7 @@ with col_main_right:
 st.divider()
 st.caption("AI-assisted prototype. Results can be wrong. Not legal advice.")
 
-db_file = Path("scam_cases.db")
+db_file = Path(__file__).resolve().parent / "scam_cases.db"
 if db_file.exists():
     with st.expander("ScamKavach Case Intelligence DB (scam_cases.db)"):
         conn = sqlite3.connect(db_file)
