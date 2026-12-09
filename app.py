@@ -1,5 +1,5 @@
 from pathlib import Path
-﻿from case_linker import find_and_store_case
+from case_linker import find_and_store_case
 import hashlib
 import html
 import io
