@@ -41,14 +41,14 @@ def build_report_html(message, result, rules, final_risk, level, indicators, ana
     ind_html = "".join(
         f"<p><b>{e(k)}</b></p>{_list(v)}" for k, v in indicators.items()
     )
-    fallback = bool(result.get("_fallback"))
+    fallback = result.get("_engine") in ("offline", "rules") or bool(result.get("_fallback"))
     source = result.get("_source", "live AI")
 
     fallback_box = ""
     if fallback:
         fallback_box = (
-            "<div class='warn'><b>AI was unavailable.</b> This assessment uses rule-based "
-            "checks only and is less reliable than the full AI analysis.</div>"
+            "<div class='warn'><b>Checked without the AI model.</b> This assessment uses ScamKavach's "
+            "built-in offline model and rule-based checks, which are less nuanced than the AI analysis.</div>"
         )
     mask_note = ""
     if source == "live AI":
@@ -75,7 +75,7 @@ def build_report_html(message, result, rules, final_risk, level, indicators, ana
 <h2>2. Assessment</h2>
 {fallback_box}
 <p class="verdict">{e(result.get('label'))} | Risk {final_risk}/100 ({e(level)})</p>
-<p>AI confidence: {"n/a" if fallback else e(result.get('confidence')) + "%"}</p>
+<p>{"Offline model scam probability: " + e(result.get('confidence')) + "%" if fallback else "AI confidence: " + e(result.get('confidence')) + "%"}</p>
 <p><b>Why (English):</b> {e(result.get('explanation_en', ''))}</p>
 <p><b>क्यों (हिन्दी):</b> {e(result.get('explanation_hi', ''))}</p>
 <p><b>Advice (English):</b> {e(result.get('advice_en', ''))}</p>
