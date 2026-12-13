@@ -1,17 +1,31 @@
 # 🛡️ ScamKavach
-**AI-Driven Digital Safety, Threat Intelligence & Cyber Forensics Gateway**
+**Scam-message triage and evidence preparation for Indian users and investigators**
 
-ScamKavach bridges everyday consumer scam protection with forensic-grade digital evidence preservation. Built with Python and Streamlit, it analyzes suspicious SMS, email, and chat payloads using hybrid Explainable AI (XAI) heuristics to detect psychological manipulation, extract Indicators of Compromise (IOCs), and generate cryptographically verifiable incident reports.
+ScamKavach checks a suspicious SMS, email or chat, explains the warning signs in English and Hindi, and prepares a report the user can attach to a cyber-crime complaint. It combines an AI model (Google Gemini) with transparent rule-based checks, and links new cases to earlier ones that share links, numbers, UPI IDs or the same message template.
 
-### Key Capabilities
-- **Hybrid Threat & Kill-Chain Analysis:** Evaluates single messages and multi-stage WhatsApp/Telegram social engineering progressions.
-- **Automated IOC Extraction:** Isolates malicious URLs, phone numbers, UPI handles, and IP addresses via deterministic Regex rules.
-- **Bilingual Explainable AI (English & Hindi):** Translates risk scores and manipulation triggers into plain, actionable guidance.
-- **Forensic Evidence Preservation (SHA-256 + PDF):** Computes cryptographic payload hashes and packages findings into structured ReportLab PDF dossiers ready for cyber-crime reporting (e.g., Chakshu).
-- **Live OSINT Threat Feeds:** Integrates real-time cyber advisory RSS feeds to track active fraud campaigns in India.
+### What it does
+- **Risk check:** an AI verdict plus rule-based checks for urgency, OTP requests, fake authority, threats and payment demands. Strong rule evidence always counts, so a message cannot talk the AI into calling it safe.
+- **Indicator extraction:** links, phone numbers, UPI IDs, emails and IP addresses, with links shown defanged (`hxxps://bad[.]example`) so they can't be clicked by mistake.
+- **English and Hindi explanations** of the manipulation tactics, with clear next steps (1930, cybercrime.gov.in, Chakshu).
+- **Reports:** a PDF and an HTML report with the SHA-256 hash of the analyzed text. The hash lets anyone confirm the exact text that was analyzed; it does not prove who sent the message and does not stop a downloaded report from being edited.
+- **Screenshot reading (OCR)** for Hindi and English.
+- **Chat analysis:** keyword-based detection of scam stages (trust, panic, isolation, payment) in a pasted chat.
+- **Case linking:** finds earlier cases with the same indicators or message template.
 
----
+### Privacy and security design
+- Phone, Aadhaar, card, account and PAN numbers, OTPs, CVVs and passwords are masked before any text is sent to the AI. Masking is pattern-based and can miss things.
+- **The message text is never stored.** For case linking, indicators are stored only as keyed HMAC-SHA256 fingerprints with a redacted preview.
+- The case database is visible only to signed-in investigators (`ADMIN_PASSWORD`). It is off when no password is set.
+- AI use is limited per session and per day across all users (`DAILY_AI_LIMIT`).
+- Untrusted text (messages, AI output, news headlines) is escaped before display.
 
-### 🚀 Live Demo & Analytics Tracking
-* **Live App:** [Access ScamKavach on Streamlit Community Cloud](https://streamlit.app/?utm_source=github&utm_medium=readme&utm_campaign=scamkavach_repo)
-* **Repository:** [GitHub Repository](https://github.com/ankitajain-cyber/ScamKavach?utm_source=github&utm_medium=readme&utm_campaign=scamkavach_repo)
+### Run it
+```bash
+pip install -r requirements.txt          # also install the tesseract-ocr system package for OCR
+cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then fill in the values
+streamlit run app.py
+```
+Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY`, `CASE_LINK_KEY`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
+
+### Limits
+An AI-assisted prototype. Results can be wrong, especially for short or ambiguous messages and untested languages. It is not legal advice and does not replace a police complaint or a certified forensic examination.

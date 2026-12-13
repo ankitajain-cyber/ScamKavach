@@ -1,7 +1,13 @@
-﻿scam_cases.db
-*.db
-*.bak
-*.bak*
-__pycache__/
-*.pyc
+# secrets
 .env
+.streamlit/secrets.toml
+# local case database and backups
+scam_cases.db
+*.db
+*.bak*
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store

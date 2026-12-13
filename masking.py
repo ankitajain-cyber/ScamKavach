@@ -1,11 +1,25 @@
+"""Hide sensitive numbers before text leaves the app (e.g. to the AI model).
+
+Masking is pattern-based. It reduces exposure but cannot catch everything,
+so the UI still tells users not to paste personal data.
+"""
 import hashlib
 import re
 
-_OTP = re.compile(r"(?i)(\b(?:otp|code|pin|cvv)\b[^\d\n]{0,25})(\d{4,8})\b")
+_EN = r"\b(?:otp|one[\s-]*time[\s-]*password|passcode|verification\s+code|code|pin)\b"
+_HI = r"(?:ओटीपी|पिन|कोड)"  # Devanagari: \b does not work around vowel signs
+_KEYWORDS = rf"(?:{_EN}|{_HI})"
+
+# OTP/PIN: a 4-8 digit number with a keyword before OR after it, in English or Hindi.
+_OTP_AFTER = re.compile(rf"(?i)({_KEYWORDS}[^\d\n]{{0,30}})(\d{{4,8}})(?!\d)")
+_OTP_BEFORE = re.compile(rf"(?i)(?<!\d)(\d{{4,8}})(?!\d)(?=[^\d\n]{{0,30}}{_KEYWORDS})")
+_CVV = re.compile(r"(?i)(\bcvv\b[^\d\n]{0,15})(\d{3,4})(?!\d)")
+_PASSWORD = re.compile(r"(?i)(\b(?:password|passwd|pwd|पासवर्ड)\b\s*[:=\-]?\s*)(\S+)")
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 _AADHAAR = re.compile(r"(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)")
-_PHONE = re.compile(r"(?<!\d)(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?!\d)")
-_PAN = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_ACCOUNT = re.compile(r"(?i)(\b(?:a/?c|acct|account)(?:\s*(?:no|number))?\.?\s*[:#-]?\s*)(\d{9,18})(?!\d)")
+_PHONE = re.compile(r"(?<!\d)(?:\+?91[ -]?|0)?[6-9]\d{4}[ -]?\d{5}(?!\d)")
+_PAN = re.compile(r"(?i)\b[a-z]{5}\d{4}[a-z]\b")
 
 
 def text_key(text):
@@ -14,20 +28,24 @@ def text_key(text):
 
 
 def mask_sensitive(text):
-    """Hide sensitive numbers before the text goes to the AI. Returns (masked_text, counts)."""
+    """Return (masked_text, counts) with OTPs, card/Aadhaar/account numbers,
+    phone numbers, PAN, CVV and passwords replaced by placeholders."""
     counts = {}
-    out = text
+    out = text or ""
 
-    out, n = _OTP.subn(lambda m: m.group(1) + "[OTP]", out)
-    if n:
-        counts["OTP / PIN codes"] = n
-    for pattern, token, name in (
-        (_CARD, "[CARD_NUMBER]", "Card-like numbers"),
-        (_AADHAAR, "[AADHAAR]", "Aadhaar-like numbers"),
-        (_PHONE, "[PHONE]", "Phone numbers"),
-        (_PAN, "[PAN]", "PAN numbers"),
-    ):
-        out, n = pattern.subn(token, out)
+    def sub(pattern, repl, name):
+        nonlocal out
+        out, n = pattern.subn(repl, out)
         if n:
-            counts[name] = n
+            counts[name] = counts.get(name, 0) + n
+
+    sub(_PASSWORD, lambda m: m.group(1) + "[PASSWORD]", "Passwords")
+    sub(_CVV, lambda m: m.group(1) + "[CVV]", "CVV codes")
+    sub(_OTP_AFTER, lambda m: m.group(1) + "[OTP]", "OTP / PIN codes")
+    sub(_OTP_BEFORE, "[OTP]", "OTP / PIN codes")
+    sub(_ACCOUNT, lambda m: m.group(1) + "[ACCOUNT_NUMBER]", "Account numbers")
+    sub(_CARD, "[CARD_NUMBER]", "Card-like numbers")
+    sub(_AADHAAR, "[AADHAAR]", "Aadhaar-like numbers")
+    sub(_PHONE, "[PHONE]", "Phone numbers")
+    sub(_PAN, "[PAN]", "PAN numbers")
     return out, counts

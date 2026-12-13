@@ -30,7 +30,7 @@ def evaluate_large_dataset(dataset_path="dataset_500.csv"):
                 except Exception:
                     # Fallback to Heuristic Rules Engine if API rate limit (429) or Server error (503) occurs
                     rule_res = check_rules(payload)
-                    predicted_label = "phishing" if rule_res["score"] >= 3 else "safe"
+                    predicted_label = "phishing" if rule_res["score"] >= 40 else "safe"  # same threshold as the app
                 
                 elapsed = time.time() - start_time
                 latencies.append(elapsed)
