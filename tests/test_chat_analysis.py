@@ -3,7 +3,7 @@ All chats are fictional."""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from chat_analysis import analyze_chat, parse_chat
+from scamkavach.chat_analysis import analyze_chat, parse_chat
 
 ANDROID_DIGITAL_ARREST = """12/11/26, 10:02 am - Messages and calls are end-to-end encrypted. No one outside of this chat can read them.
 12/11/26, 10:02 am - +91 98765 43210: Hello sir, this is Inspector Rathore from Mumbai Cyber Cell.

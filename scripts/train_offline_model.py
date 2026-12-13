@@ -1,20 +1,25 @@
-"""Train ScamKavach's built-in offline model and export it to models/offline_model.json.
+"""Train ScamKavach's built-in offline model and export it to scamkavach/models/offline_model.json.
 
 The app never needs scikit-learn: inference is reimplemented in plain Python in
-offline_model.py and checked against scikit-learn here.
+scamkavach/offline_model.py and checked against scikit-learn here.
 
 Data
 ----
 * UCI SMS Spam Collection (Almeida & Hidalgo, 2011; CC BY 4.0), 5,574 English SMS.
   Downloaded from a public mirror at training time, not stored in this repo.
-* The app's own fictional Hindi / Hinglish / English examples (examples.py,
-  test_batch.py, test_sachet.py, dataset*.csv), labelled scam or safe.
+* The project's own fictional Hindi / Hinglish / English examples
+  (scamkavach/examples.py and data/*.csv), labelled scam or safe.
 * data/india_safe_extra.json: hand-written fictional everyday Indian messages,
   added so the model does not learn "Hindi = scam".
 
-Usage:  pip install scikit-learn numpy  &&  python tools/train_offline_model.py
+Usage:  pip install scikit-learn numpy  &&  python scripts/train_offline_model.py
 """
-import ast, csv, json, re, sys, urllib.request
+import ast
+import csv
+import json
+import re
+import sys
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +30,8 @@ from sklearn.metrics import precision_recall_fscore_support
 from sklearn.model_selection import StratifiedKFold
 
 ROOT = Path(__file__).resolve().parent.parent
+PKG = ROOT / "scamkavach"
+DATA = ROOT / "data"
 UCI_URL = "https://raw.githubusercontent.com/justmarkham/pycon-2016-tutorial/master/data/sms.tsv"
 INDIA_WEIGHT = 4.0
 WORD = dict(analyzer="word", ngram_range=(1, 2), lowercase=True, sublinear_tf=True, min_df=2, max_features=8000)
@@ -46,18 +53,15 @@ def load_india():
         t = re.sub(r"\s+", " ", t).strip()
         if t:
             seen.setdefault(t, bool(s))
-    for f in ("test_batch.py", "test_sachet.py"):
-        for node in ast.walk(ast.parse((ROOT / f).read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "TESTS" for t in node.targets):
-                for e in ast.literal_eval(node.value):
-                    add(e[0], e[1])
-    ex = ast.literal_eval(ast.parse((ROOT / "examples.py").read_text(encoding="utf-8")).body[0].value)
+    for r in csv.DictReader(open(DATA / "labelled_messages.csv", encoding="utf-8")):
+        add(r["text"], r["label"] != "safe")
+    ex = ast.literal_eval(ast.parse((PKG / "examples.py").read_text(encoding="utf-8")).body[0].value)
     for name, text in ex.items():
         add(text, not name.lower().startswith("safe"))
-    for f in ("dataset_500.csv", "dataset.csv"):
-        for r in csv.DictReader(open(ROOT / f, encoding="utf-8-sig")):
+    for f in ("benchmark_500.csv", "sample_messages.csv"):
+        for r in csv.DictReader(open(DATA / f, encoding="utf-8-sig")):
             add(r["payload"], r["expected_label"].strip().lower() != "safe")
-    for t in json.loads((ROOT / "data" / "india_safe_extra.json").read_text(encoding="utf-8")):
+    for t in json.loads((DATA / "india_safe_extra.json").read_text(encoding="utf-8")):
         add(t, False)
     return list(seen.items())
 
@@ -109,14 +113,14 @@ def main():
         "intercept": round(float(clf.intercept_[0]), 6),
         "cv_metrics": metrics,
     }
-    out = ROOT / "models" / "offline_model.json"
+    out = PKG / "models" / "offline_model.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(model, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print("saved", out, f"{out.stat().st_size/1e6:.2f} MB")
 
     # check the pure-Python reimplementation matches scikit-learn
     sys.path.insert(0, str(ROOT))
-    import offline_model
+    from scamkavach import offline_model
     offline_model._MODEL = None
     sample = texts[::37]
     X = hstack([wv.transform(sample), cv.transform(sample)])

@@ -1,4 +1,4 @@
-# 🛡️ ScamKavach
+# ScamKavach
 **Scam-message triage and evidence preparation for Indian users and investigators**
 
 ScamKavach checks a suspicious SMS, email or chat, explains the warning signs in English and Hindi, and prepares a report the user can attach to a cyber-crime complaint. It combines an AI model (Google Gemini) with transparent rule-based checks, and links new cases to earlier ones that share links, numbers, UPI IDs or the same message template.
@@ -15,12 +15,12 @@ ScamKavach checks a suspicious SMS, email or chat, explains the warning signs in
 ### Works without the Gemini API
 ScamKavach does not depend on one AI service. Each check tries, in order:
 1. **Google Gemini**, when `GEMINI_API_KEY` is set and quota is left.
-2. **The built-in offline model**, a TF-IDF + logistic-regression classifier stored as plain JSON in `models/offline_model.json`. It runs in pure Python with no key, no internet and no extra packages, and shows the words it weighed most.
+2. **The built-in offline model**, a TF-IDF + logistic-regression classifier stored as plain JSON in `scamkavach/models/offline_model.json`. It runs in pure Python with no key, no internet and no extra packages, and shows the words it weighed most.
 3. **The rules engine**, transparent Hindi/Hinglish/English patterns for digital arrest, KYC, OTP, job/task, investment, remote-access, refund and utility-disconnection scams.
 
 The model and the rules are always combined, and strong rule evidence can never be outvoted.
 
-**Offline model accuracy (5-fold cross-validation):** UCI SMS (English, n = 5160): accuracy 99.0%, scam recall 93.5%. Indian examples (n = 146): accuracy 88.4%, scam recall 89.0%. The Indian set is small and partly fictional, so treat its figure as indicative. Retrain with `pip install -r requirements-dev.txt && python tools/train_offline_model.py`.
+**Offline model accuracy (5-fold cross-validation):** UCI SMS (English, n = 5160): accuracy 99.0%, scam recall 93.5%. Indian examples (n = 146): accuracy 88.4%, scam recall 89.0%. The Indian set is small and partly fictional, so treat its figure as indicative. Retrain with `pip install -r requirements-dev.txt && python scripts/train_offline_model.py`.
 
 Training data: the [UCI SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection) (Almeida & Hidalgo, 2011, CC BY 4.0) and ScamKavach's own fictional Hindi, Hinglish and English examples.
 
@@ -43,6 +43,32 @@ cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then fill in the 
 streamlit run app.py
 ```
 Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY` (optional), `CASE_LINK_KEY`, `DATABASE_URL`, `STATION_ID`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
+
+### Project layout
+```
+app.py                  Streamlit app (entry point)
+scamkavach/             core package
+  analyzer.py           Gemini classification
+  offline_model.py      built-in offline model (pure Python); weights in models/
+  rules.py              rule-based checks
+  masking.py            masks sensitive numbers before text leaves the app
+  indicators.py         extracts links, phone numbers, UPI IDs and emails
+  chat_analysis.py      whole-chat scam-stage analysis
+  case_linker.py, db.py case recording and linking (PostgreSQL or SQLite)
+  report.py, ocr.py, theme.py, examples.py
+data/                   threat patterns, cached example results, labelled messages
+scripts/                evaluation, model training and dataset tools
+tests/                  pytest suite (runs offline, no API key needed)
+```
+
+### Development
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest tests                       # unit tests
+python scripts/evaluate.py                   # offline model + rules on data/labelled_messages.csv
+python scripts/evaluate.py --engine gemini   # same, using Gemini (needs GEMINI_API_KEY)
+```
+The labelled messages are also part of the offline model's training data, so these scores show regressions rather than real-world accuracy.
 
 ### Limits
 An AI-assisted prototype. Results can be wrong, especially for short or ambiguous messages and untested languages. It is not legal advice and does not replace a police complaint or a certified forensic examination.

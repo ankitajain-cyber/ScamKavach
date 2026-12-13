@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import db
+from . import db
 
 DEFAULT_DB_PATH = db.SQLITE_PATH   # used only when DATABASE_URL is not set
 _DEV_KEY = "scamkavach-local-dev-key-change-me"

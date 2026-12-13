@@ -16,18 +16,17 @@ from email.utils import parsedate_to_datetime
 import streamlit as st
 from defusedxml import ElementTree as SafeET
 
-from analyzer import analyze_message, is_configured
-import offline_model
-from case_linker import compute_sha256, find_linked_cases, load_tables, record_case
-import db
-from examples import EXAMPLES
-from indicators import extract_indicators
-from masking import mask_sensitive, text_key
-from ocr import extract_text_from_image_bytes
-from report import build_chat_report_html, build_report_html
-from chat_analysis import STAGES, analyze_chat
-from rules import check_rules
-from theme import CSS, PALETTE, dial_html, nameplate_html
+from scamkavach import DATA_DIR, db, offline_model
+from scamkavach.analyzer import analyze_message, is_configured
+from scamkavach.case_linker import compute_sha256, find_linked_cases, load_tables, record_case
+from scamkavach.chat_analysis import STAGES, analyze_chat
+from scamkavach.examples import EXAMPLES
+from scamkavach.indicators import extract_indicators
+from scamkavach.masking import mask_sensitive, text_key
+from scamkavach.ocr import extract_text_from_image_bytes
+from scamkavach.report import build_chat_report_html, build_report_html
+from scamkavach.rules import check_rules
+from scamkavach.theme import CSS, PALETTE, dial_html, nameplate_html
 
 try:
     from reportlab.lib.pagesizes import letter
@@ -38,7 +37,6 @@ except ImportError:
     HAS_PDF = False
 
 logger = logging.getLogger("scamkavach")
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 APP_NAME = "ScamKavach"
 MAX_LIVE_SCANS = 10                                          # per browser session
 DAILY_AI_LIMIT = int(os.getenv("DAILY_AI_LIMIT", "300"))     # across all visitors
@@ -234,7 +232,7 @@ def news_panel():
 @st.cache_resource
 def saved_examples():
     try:
-        with open(os.path.join(BASE_DIR, "examples_cache.json"), encoding="utf-8") as f:
+        with open(DATA_DIR / "examples_cache.json", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}

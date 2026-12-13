@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from indicators import extract_indicators
-from rules import check_rules
+from .indicators import extract_indicators
+from .rules import check_rules
 
 try:
-    import offline_model
+    from . import offline_model
 except Exception:  # model file missing: the analysis still works on rules
     offline_model = None
 
