@@ -1,8 +1,8 @@
-streamlit==1.68.0
-reportlab==5.0.1
-google-genai==3.9.0
-pydantic==2.13.5
-python-dotenv==1.2.3
-pillow==13.0.0.post1
-pytesseract==0.3.13
-defusedxml==0.7.1
+streamlit>=1.68,<2
+reportlab>=5.0,<6
+google-genai>=3.9,<4
+pydantic>=2.13,<3
+python-dotenv>=1.2,<2
+pillow>=12,<14
+pytesseract>=0.3.13,<0.4
+defusedxml>=0.7.1,<0.8
