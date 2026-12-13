@@ -1,7 +1,15 @@
 [theme]
 base = "light"
-primaryColor = "#4F46E5"
-backgroundColor = "#F8FAFC"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#1E293B"
+primaryColor = "#A47A36"
+backgroundColor = "#E4E8EC"
+secondaryBackgroundColor = "#F4F6F8"
+textColor = "#262B33"
 font = "sans serif"
+
+[server]
+# Screenshots only; keeps large uploads from exhausting memory.
+maxUploadSize = 5
+enableXsrfProtection = true
+
+[client]
+toolbarMode = "minimal"
