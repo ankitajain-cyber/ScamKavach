@@ -1,12 +1,23 @@
+"""Run the example messages through Gemini once and save the results to
+data/examples_cache.json, so the demo examples in the app load instantly and use
+no API quota. Safe to re-run: examples already saved are skipped.
+
+Usage:  GEMINI_API_KEY=... python scripts/build_examples_cache.py
+"""
 import json
 import os
+import sys
 import time
+from pathlib import Path
 
-from analyzer import analyze_message
-from examples import EXAMPLES
-from masking import mask_sensitive, text_key
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-PATH = "examples_cache.json"
+from scamkavach import DATA_DIR  # noqa: E402
+from scamkavach.analyzer import analyze_message  # noqa: E402
+from scamkavach.examples import EXAMPLES  # noqa: E402
+from scamkavach.masking import mask_sensitive, text_key  # noqa: E402
+
+PATH = DATA_DIR / "examples_cache.json"
 cache = json.load(open(PATH, encoding="utf-8")) if os.path.exists(PATH) else {}
 
 for name, text in EXAMPLES.items():

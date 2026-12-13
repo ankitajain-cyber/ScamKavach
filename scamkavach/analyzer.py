@@ -4,7 +4,6 @@ import os
 import re
 import secrets
 import time
-from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -12,12 +11,13 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from masking import mask_sensitive
+from . import DATA_DIR
+from .masking import mask_sensitive
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-THREAT_DB = Path(__file__).resolve().parent / "threat_db.json"
+THREAT_DB = DATA_DIR / "threat_db.json"
 MAX_MESSAGE_LENGTH = 10_000
 REQUEST_TIMEOUT_MS = 30_000
 

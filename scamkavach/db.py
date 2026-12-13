@@ -15,7 +15,9 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-SQLITE_PATH = Path(__file__).resolve().parent / "scam_cases.db"
+from . import ROOT_DIR
+
+SQLITE_PATH = ROOT_DIR / "scam_cases.db"
 _schema_ready = set()
 _lock = threading.Lock()
 
