@@ -135,6 +135,30 @@ section[data-testid="stSidebar"] h3 { color: #F1F3F5 !important; }
   background: linear-gradient(180deg,#FFFFFF,#F2F4F6); border: 1px solid var(--steel-lite); border-left: 4px solid var(--brass); margin-bottom: .8rem; }
 div[data-testid="stCode"] pre, .stCodeBlock pre { background: #F4F6F8 !important; border: 1px solid var(--steel-lite); border-radius: 10px; }
 
+/* ---------- chat analysis ---------- */
+.stages { display:grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: .3rem 0 .6rem; }
+.stage { padding: .55rem .6rem; border-radius: 9px; border: 1px solid var(--steel-lite);
+  background: linear-gradient(180deg,#F4F6F8,#E3E7EB); color: #7A848F; font-size: .85rem; line-height: 1.3; }
+.stage b { display:block; font-weight: 700; }
+.stage span { font-size: .78rem; }
+.stage.on { color: #FFF8F0; border-color: #6E2A24;
+  background: linear-gradient(180deg, #B9483D 0%, var(--oxide) 55%, #7E2B23 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+.alarm { margin: .4rem 0; padding: .8rem 1rem; border-radius: 10px; color: #4A1410;
+  background: linear-gradient(180deg,#FBE9E6,#F5D6D1); border: 1px solid #D9A39B; border-left: 5px solid var(--oxide); }
+.chat { display:flex; flex-direction:column; gap: 8px; max-height: 640px; overflow-y: auto; padding: 6px 2px; }
+.bubble { max-width: 78%; padding: .55rem .8rem; border-radius: 12px; border: 1px solid var(--steel-lite); background:#FFFFFF; }
+.bubble.me { align-self: flex-end; background: #EEF1F4; }
+.bubble.them { align-self: flex-start; }
+.bubble.them.hi { border-left: 4px solid var(--oxide); }
+.bubble.them.mid { border-left: 4px solid var(--amber); }
+.bubble .meta { font-size: .75rem; color: #6B7580; margin-bottom: 2px; }
+.bubble .txt { white-space: pre-wrap; word-break: break-word; color: var(--graphite); }
+.chips { margin-top: 5px; display:flex; flex-wrap:wrap; gap: 4px; }
+.chip { font-size: .72rem; padding: 1px 8px; border-radius: 999px; background: #E3E7EB; color: var(--gunmetal); border: 1px solid var(--steel-lite); }
+.chip.warn { background: #F5D6D1; color: #6E2A24; border-color: #D9A39B; font-weight: 700; }
+@media (max-width: 640px) { .stages { grid-template-columns: 1fr 1fr; } .bubble { max-width: 92%; } }
+
 /* ---------- verdict: steel bezel dial ---------- */
 .verdict { display:flex; align-items:center; gap: 26px; padding: 1.1rem 1.4rem; margin: .4rem 0 1rem;
   border-radius: 14px; background: linear-gradient(180deg,#FFFFFF,#F0F2F4); border:1px solid var(--steel-lite); }
