@@ -4,13 +4,30 @@
 ScamKavach checks a suspicious SMS, email or chat, explains the warning signs in English and Hindi, and prepares a report the user can attach to a cyber-crime complaint. It combines an AI model (Google Gemini) with transparent rule-based checks, and links new cases to earlier ones that share links, numbers, UPI IDs or the same message template.
 
 ### What it does
-- **Risk check:** an AI verdict plus rule-based checks for urgency, OTP requests, fake authority, threats and payment demands. Strong rule evidence always counts, so a message cannot talk the AI into calling it safe.
+- **Risk check:** an AI verdict (or the built-in offline model) plus rule-based checks for urgency, OTP requests, fake authority, threats and payment demands. Strong rule evidence always counts, so a message cannot talk the AI into calling it safe.
 - **Indicator extraction:** links, phone numbers, UPI IDs, emails and IP addresses, with links shown defanged (`hxxps://bad[.]example`) so they can't be clicked by mistake.
 - **English and Hindi explanations** of the manipulation tactics, with clear next steps (1930, cybercrime.gov.in, Chakshu).
 - **Reports:** a PDF and an HTML report with the SHA-256 hash of the analyzed text. The hash lets anyone confirm the exact text that was analyzed; it does not prove who sent the message and does not stop a downloaded report from being edited.
 - **Screenshot reading (OCR)** for Hindi and English.
 - **Chat analysis:** keyword-based detection of scam stages (trust, panic, isolation, payment) in a pasted chat.
 - **Case linking:** finds earlier cases with the same indicators or message template.
+
+### Works without the Gemini API
+ScamKavach does not depend on one AI service. Each check tries, in order:
+1. **Google Gemini**, when `GEMINI_API_KEY` is set and quota is left.
+2. **The built-in offline model**, a TF-IDF + logistic-regression classifier stored as plain JSON in `models/offline_model.json`. It runs in pure Python with no key, no internet and no extra packages, and shows the words it weighed most.
+3. **The rules engine**, transparent Hindi/Hinglish/English patterns for digital arrest, KYC, OTP, job/task, investment, remote-access, refund and utility-disconnection scams.
+
+The model and the rules are always combined, and strong rule evidence can never be outvoted.
+
+**Offline model accuracy (5-fold cross-validation):** UCI SMS (English, n = 5160): accuracy 99.0%, scam recall 93.5%. Indian examples (n = 146): accuracy 88.4%, scam recall 89.0%. The Indian set is small and partly fictional, so treat its figure as indicative. Retrain with `pip install -r requirements-dev.txt && python tools/train_offline_model.py`.
+
+Training data: the [UCI SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection) (Almeida & Hidalgo, 2011, CC BY 4.0) and ScamKavach's own fictional Hindi, Hinglish and English examples.
+
+### Where cases are stored
+- **Permanent (recommended):** set `DATABASE_URL` to a PostgreSQL database, such as a free [Supabase](https://supabase.com) or [Neon](https://neon.tech) project or a police-run server. Tables are created automatically on first use. Every station or deployment can point at the same database, and `STATION_ID` records which one saved each case.
+- **Temporary (default):** without `DATABASE_URL`, cases go to a local SQLite file, `scam_cases.db`. Streamlit Community Cloud wipes it whenever the app restarts.
+- If the database can't be reached, checks still work; that check just isn't saved or linked.
 
 ### Privacy and security design
 - Phone, Aadhaar, card, account and PAN numbers, OTPs, CVVs and passwords are masked before any text is sent to the AI. Masking is pattern-based and can miss things.
@@ -25,7 +42,7 @@ pip install -r requirements.txt          # also install the tesseract-ocr system
 cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then fill in the values
 streamlit run app.py
 ```
-Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY`, `CASE_LINK_KEY`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
+Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY` (optional), `CASE_LINK_KEY`, `DATABASE_URL`, `STATION_ID`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
 
 ### Limits
 An AI-assisted prototype. Results can be wrong, especially for short or ambiguous messages and untested languages. It is not legal advice and does not replace a police complaint or a certified forensic examination.

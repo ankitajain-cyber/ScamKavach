@@ -16,8 +16,10 @@ from email.utils import parsedate_to_datetime
 import streamlit as st
 from defusedxml import ElementTree as SafeET
 
-from analyzer import analyze_message
+from analyzer import analyze_message, is_configured
+import offline_model
 from case_linker import compute_sha256, find_linked_cases, load_tables, record_case
+import db
 from examples import EXAMPLES
 from indicators import extract_indicators
 from masking import mask_sensitive, text_key
@@ -274,24 +276,50 @@ def take_ai_budget():
         return True
 
 
-def rules_only_result(text, reason):
+RULE_NAMES_HI = {
+    "Contains a link": "लिंक", "Asks for OTP / PIN / CVV": "OTP/पिन माँगना", "Urgency": "जल्दबाज़ी का दबाव",
+    "Fake authority": "नकली अधिकारी", "Threat / fear": "धमकी या डर", "Payment demand": "पैसे की माँग",
+    "Secrecy / isolation": "किसी को न बताने का दबाव", "Prize / lottery / refund bait": "इनाम/लॉटरी/रिफंड का लालच",
+    "Asks for sensitive ID / KYC": "आधार/KYC/बैंक जानकारी माँगना", "Digital arrest / courier scare": "डिजिटल अरेस्ट/पार्सल का डर",
+    "Remote-access app or APK": "रिमोट ऐप या APK", "Job / task scam": "नौकरी/टास्क स्कैम", "Investment bait": "निवेश का लालच",
+    "Fake buyer / seller (army, OLX)": "नकली खरीदार/विक्रेता", "Utility disconnection threat": "बिजली/कनेक्शन काटने की धमकी",
+}
+ADVICE_EN = "Do not click links, call back or share OTPs, PINs or card details. Check through the official app, website or helpline."
+ADVICE_HI = "लिंक पर क्लिक न करें, कॉल बैक न करें, OTP/पिन/कार्ड की जानकारी साझा न करें। आधिकारिक ऐप, वेबसाइट या हेल्पलाइन से जाँचें।"
+
+
+def local_result(text, reason):
+    """No-API result: built-in offline model plus rules. Used whenever Gemini is not used."""
     rules = check_rules(text)
-    suspicious = rules["score"] >= 40
+    names = [n for n, _ in rules["hits"]]
+    if offline_model.available():
+        prob, drivers = offline_model.explain(text)
+        engine, model_name = "offline", "built-in offline model + rules"
+    else:
+        prob, drivers = rules["score"] / 100, []
+        engine, model_name = "rules", "rules only"
+    risk = max(round(0.6 * prob * 100 + 0.4 * rules["score"]), rules["score"] if rules["score"] >= 60 else 0)
+    if risk >= 70:
+        label, en, hi = "Likely scam", "Strong scam signs were found.", "स्कैम के मज़बूत संकेत मिले हैं।"
+    elif risk >= 40:
+        label, en, hi = "Suspicious", "Some scam signs were found.", "स्कैम के कुछ संकेत मिले हैं।"
+    else:
+        label, en, hi = "No strong scam signs", "Few or no scam signs were found, which does not prove the message is safe.", \
+                        "ज़्यादा संकेत नहीं मिले, पर इससे संदेश के सुरक्षित होने की गारंटी नहीं है।"
+    why_en = (" Patterns found: " + ", ".join(n.lower() for n in names) + ".") if names else ""
+    why_hi = (" मिले संकेत: " + ", ".join(RULE_NAMES_HI.get(n, n) for n in names) + "।") if names else ""
     return {
-        "label": "Suspicious (rules only)" if suspicious else "No strong rule-based signs",
-        "confidence": 0,
+        "label": label, "confidence": round(prob * 100), "_model_prob": prob, "_drivers": drivers,
         "red_flags": [m for _, m in rules["hits"]],
-        "explanation_en": f"{reason} This result comes only from rule-based checks for known scam patterns, so it is less reliable than the AI analysis. "
-                          + ("Several scam patterns were found." if suspicious else "Few or no known scam patterns were found, which does not prove the message is safe."),
-        "explanation_hi": "AI अभी उपलब्ध नहीं है, इसलिए यह नतीजा सिर्फ़ नियम-आधारित जाँच (जाने-पहचाने स्कैम पैटर्न) से है और कम भरोसेमंद है। "
-                          + ("कई स्कैम के संकेत मिले हैं।" if suspicious else "ज़्यादा संकेत नहीं मिले, पर इससे संदेश के सुरक्षित होने की गारंटी नहीं है।"),
-        "advice_en": "Do not click links or share OTPs or PINs. Verify through the official app or number.",
-        "advice_hi": "लिंक पर क्लिक न करें, OTP या पिन साझा न करें, और आधिकारिक ऐप या नंबर से जाँच करें।",
-        "_model": "rules only", "_seconds": 0.0, "_source": "rules only", "_fallback": True,
+        "explanation_en": f"{reason} {en}{why_en}",
+        "explanation_hi": f"यह जाँच ऐप के अपने ऑफ़लाइन मॉडल और नियमों से हुई है। {hi}{why_hi}",
+        "advice_en": ADVICE_EN, "advice_hi": ADVICE_HI,
+        "_model": model_name, "_seconds": 0.0, "_source": model_name, "_engine": engine,
     }
 
 
 def run_analysis(text):
+    """Gemini when available; otherwise the built-in offline model + rules. Never depends on one service."""
     text = text.strip()
     if len(text) > MAX_CHARS:
         return {"error": f"The message is too long. Keep it under {MAX_CHARS:,} characters."}
@@ -302,14 +330,16 @@ def run_analysis(text):
     cached = cache_get(key)
     if cached:
         return {**cached, "_seconds": 0.0, "_source": "cache"}
+    if not is_configured():
+        return local_result(text, "Checked with ScamKavach's built-in offline model.")
     if st.session_state["live_scans"] >= MAX_LIVE_SCANS:
-        return rules_only_result(text, f"You have used all {MAX_LIVE_SCANS} AI checks for this session.")
+        return local_result(text, f"You have used all {MAX_LIVE_SCANS} AI checks for this session, so the built-in offline model was used.")
     if not take_ai_budget():
-        return rules_only_result(text, "Today's AI checks for this service are used up.")
+        return local_result(text, "Today's AI checks are used up, so the built-in offline model was used.")
     st.session_state["live_scans"] += 1
     output = analyze_message(text)          # masking happens inside analyze_message
     if "error" in output:
-        return rules_only_result(text, output["error"])
+        return local_result(text, output["error"] + " The built-in offline model was used instead.")
     output["_source"] = "live AI"
     cache_put(key, output)
     return output
@@ -318,8 +348,10 @@ def run_analysis(text):
 def score(result, payload):
     rules = check_rules(payload)
     rule_score = max(0, min(100, rules.get("score", 0)))
-    if result.get("_fallback"):
-        return rules, 0, 0, rule_score
+    if result.get("_engine") in ("offline", "rules"):
+        model_risk = round(100 * float(result.get("_model_prob", 0)))
+        final = max(round(0.6 * model_risk + 0.4 * rule_score), rule_score if rule_score >= 60 else 0)
+        return rules, 0, model_risk, max(0, min(100, final))
     confidence = max(0, min(100, int(result.get("confidence", 0))))
     ai_risk = confidence if result.get("label") != "Safe" else 100 - confidence
     final = round(0.6 * ai_risk + 0.4 * rule_score)
@@ -375,6 +407,9 @@ with st.sidebar:
     st.markdown(
         "**Two checks.** An AI model reads the message in context, and separate rules look for known scam patterns. "
         "The scores are combined, and strong rule evidence always counts.\n\n"
+        "**Works without the AI.** If Gemini is not set up, busy or out of quota, a built-in offline model "
+        "(trained on public SMS-spam data and Indian scam examples) and the rules check the message instead. "
+        "No key or internet is needed for that.\n\n"
         "**Privacy.** Phone, Aadhaar, card, account and PAN numbers, OTPs and passwords are masked before the text goes "
         "to Google's Gemini API. Masking can miss things, so avoid pasting personal data. Your message text is not "
         "stored. For case linking, only one-way keyed fingerprints of links, numbers and UPI IDs are kept, never the "
@@ -458,13 +493,17 @@ with col_main:
                 ocr_text = st.session_state["ocr_text"]
                 from_shot = bool(ocr_text) and ocr_text in payload
                 source = ("screenshot" if payload.strip() == ocr_text.strip() else "screenshot + typed text") if from_shot else "text"
-                case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
-                                   risk_level=level, text_sha256=generate_hash(payload),
-                                   image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
-                                   source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
-                st.session_state["case"] = {**case, "source": source,
-                                            "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
-                st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
+                try:
+                    case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
+                                       risk_level=level, text_sha256=generate_hash(payload),
+                                       image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
+                                       source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
+                    st.session_state["case"] = {**case, "source": source,
+                                                "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
+                    st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
+                except Exception as exc:          # the check itself must still work if the database is down
+                    logger.error("Case database unavailable: %s", exc)
+                    st.session_state["case"], st.session_state["linked"] = None, []
                 st.session_state["audit_log"].insert(0, {
                     "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
                     "verdict": str(output.get("label", "Unknown")),
@@ -478,7 +517,7 @@ with col_main:
     if result and not ok:
         st.error(result["error"])
     elif ok:
-        fallback = bool(result.get("_fallback"))
+        fallback = result.get("_engine") in ("offline", "rules")
         label = result.get("label", "Unknown")
         rules, confidence, ai_risk, final_risk = score(result, payload)
         if final_risk >= 70:
@@ -489,14 +528,17 @@ with col_main:
             color, headline, sub, level = PALETTE["patina"], "Low risk: no strong scam signs", "This is not a guarantee. If anything feels off, verify it independently.", "Low"
         st.markdown(dial_html(final_risk, color, headline, sub), unsafe_allow_html=True)
         if fallback:
-            st.warning("The AI was not used for this check, so this result comes from rules only. Treat it with extra caution.")
+            st.caption("Checked without Gemini, using ScamKavach's built-in offline model and rules. "
+                       "It is usually less nuanced than the AI, so treat borderline results with care.")
 
         t1, t2, t3, t4 = st.tabs(["Verdict", "How it was scored", "What to do", "Chat analysis"])
 
         with t1:
-            conf = "not used" if fallback else f"{confidence}%"
-            st.caption(f"Classified as **{md(label)}** · AI confidence {conf} · source: {md(result.get('_source'))} · "
+            conf = f"offline model scam probability {ai_risk}%" if fallback else f"AI confidence {confidence}%"
+            st.caption(f"Classified as **{md(label)}** · {conf} · source: {md(result.get('_source'))} · "
                        f"checked {analyzed_at.strftime('%d %b %Y, %H:%M:%S')} UTC")
+            if fallback and result.get("_drivers"):
+                st.caption("Words the offline model weighed most: " + ", ".join(md(d) for d in result["_drivers"]))
             st.markdown("##### Red flags found in the message")
             flags = result.get("red_flags", [])
             st.markdown("\n".join(f"- {md(f)}" for f in flags) if flags else "None found.")
@@ -513,22 +555,20 @@ with col_main:
         with t2:
             a, b = st.columns(2)
             with a:
-                st.markdown("**AI risk**")
-                if fallback:
-                    st.caption("Not used for this check.")
-                else:
-                    st.progress(ai_risk / 100)
-                    st.caption("From the AI's label and confidence (inverted when the label is Safe).")
+                st.markdown("**Offline model risk**" if fallback else "**AI risk**")
+                st.progress(ai_risk / 100)
+                st.caption("The built-in model's probability that this is a scam." if fallback
+                           else "From the AI's label and confidence (inverted when the label is Safe).")
             with b:
                 st.markdown("**Rule score**")
                 st.progress(min(100, rules["score"]) / 100)
                 st.caption("Points for urgency, OTP requests, fake authority, threats and payment demands.")
-            st.caption("Overall = rule score only." if fallback else
-                       "Overall = 60% AI + 40% rules. When the rule score is 60 or more, the overall score is never lower than it.")
+            st.caption(("Overall = 60% offline model + 40% rules." if fallback else "Overall = 60% AI + 40% rules.")
+                       + " When the rule score is 60 or more, the overall score is never lower than it.")
             st.markdown("**Rules that fired**")
             st.markdown("\n".join(f"- **{md(n)}** (found: {md(m)})" for n, m in rules["hits"]) if rules["hits"] else "No rule-based red flags.")
 
-            st.markdown("##### What the AI saw")
+            st.markdown("##### What the AI would see" if fallback else "##### What the AI saw")
             masked_text, counts = mask_sensitive(payload.strip())
             st.caption(", ".join(f"{k}: {v}" for k, v in counts.items()) + " hidden." if counts else "No personal numbers were found to hide.")
             st.code(masked_text, language="text", wrap_lines=True)
@@ -543,6 +583,8 @@ with col_main:
             case = st.session_state.get("case")
             if case:
                 st.caption(f"Saved as case {case['case_id']} ({case['source']}). Only fingerprints of indicators are stored.")
+            else:
+                st.caption("This check could not be saved to the case database, so linking was skipped.")
             linked = st.session_state.get("linked") or []
             if linked:
                 for item in linked[:10]:
@@ -599,14 +641,21 @@ with col_main:
 if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     st.divider()
     st.markdown("### Case database (investigators only)")
-    cases, inds = load_tables()
+    st.caption(f"Storage: {db.describe()}.")
+    try:
+        cases, inds = load_tables()
+    except Exception as exc:
+        logger.error("Case database unavailable: %s", exc)
+        cases, inds = [], []
+        st.error("The case database could not be reached. Check DATABASE_URL in the app's secrets.")
     if not cases:
         st.caption("No cases recorded yet.")
     else:
         repeats = len([c["script_hash"] for c in cases]) - len({c["script_hash"] for c in cases})
         k1, k2, k3 = st.columns(3)
         k1.metric("Cases", len(cases)); k2.metric("Indicators", len(inds)); k3.metric("Repeated templates", repeats)
-        st.dataframe([{"Case ID": c["case_id"], "Time (UTC)": c["created_at"][:19], "Type": c["scam_type"],
+        st.dataframe([{"Case ID": c["case_id"], "Time (UTC)": c["created_at"][:19], "Station": c.get("station_id") or "",
+                       "Type": c["scam_type"],
                        "Risk": c["risk_level"], "Template": c["script_hash"]} for c in cases], width="stretch", hide_index=True)
         st.dataframe([{"Case ID": i["case_id"], "Type": i["indicator_type"], "Preview": i["indicator_preview"]} for i in inds],
                      width="stretch", hide_index=True)

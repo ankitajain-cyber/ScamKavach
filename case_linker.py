@@ -16,12 +16,13 @@ import hmac
 import json
 import os
 import re
-import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent / "scam_cases.db"
+import db
+
+DEFAULT_DB_PATH = db.SQLITE_PATH   # used only when DATABASE_URL is not set
 _DEV_KEY = "scamkavach-local-dev-key-change-me"
 
 
@@ -77,37 +78,9 @@ def redact(indicator_type: str, value: str) -> str:
     return v[:3] + "***"
 
 
-def init_db(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path, timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS cases (
-            case_id TEXT PRIMARY KEY,
-            created_at TEXT NOT NULL,
-            scam_type TEXT,
-            risk_level TEXT,
-            script_hash TEXT,
-            evidence_sha256 TEXT,
-            metadata_json TEXT
-        );
-        CREATE TABLE IF NOT EXISTS indicators (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            case_id TEXT NOT NULL,
-            indicator_type TEXT NOT NULL,
-            indicator_value TEXT NOT NULL,      -- HMAC digest, not the raw value
-            indicator_preview TEXT,             -- redacted, for display
-            FOREIGN KEY (case_id) REFERENCES cases(case_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_indicator_lookup ON indicators (indicator_type, indicator_value);
-        CREATE INDEX IF NOT EXISTS idx_cases_script_hash ON cases (script_hash);
-        """
-    )
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(indicators)")}
-    if "indicator_preview" not in cols:  # upgrade an older database
-        conn.execute("ALTER TABLE indicators ADD COLUMN indicator_preview TEXT")
-    conn.commit()
-    return conn
+def station_id() -> str:
+    """Which station or deployment recorded a case (STATION_ID setting; default "web")."""
+    return str(db._setting("STATION_ID", "web") or "web")[:40]
 
 
 def compute_script_fingerprint(raw_text: str) -> str:
@@ -163,15 +136,14 @@ def find_linked_cases(
             }
         return matches[cid]
 
-    conn = init_db(db_path)
-    try:
+    with db.connect(db_path) as conn:
         for ind_type, digest, preview in pairs:
-            rows = conn.execute(
+            rows = conn.query(
                 """SELECT DISTINCT c.case_id, c.created_at, c.risk_level, c.metadata_json
                    FROM indicators i JOIN cases c ON c.case_id = i.case_id
                    WHERE i.indicator_type = ? AND i.indicator_value = ? AND i.case_id != ?""",
                 (ind_type, digest, exclude_case_id),
-            ).fetchall()
+            )
             for r in rows:
                 e = entry(r)
                 label = f"{ind_type}: {preview}"
@@ -179,7 +151,7 @@ def find_linked_cases(
                     e["matched_indicators"].append(label)
 
         if target_stages or script_hash:
-            for r in conn.execute(
+            for r in conn.query(
                 "SELECT case_id, created_at, risk_level, script_hash, metadata_json FROM cases WHERE case_id != ?",
                 (exclude_case_id,),
             ):
@@ -191,8 +163,6 @@ def find_linked_cases(
                     e = entry(r)
                     e["shared_stages"] = shared
                     e["matched_script"] = script_hit
-    finally:
-        conn.close()
 
     results = list(matches.values())
     results.sort(key=lambda x: (-(len(x["matched_indicators"]) * 3 + x["matched_script"] * 2 + len(x["shared_stages"])), x["case_id"]))
@@ -223,36 +193,34 @@ def record_case(
         "rules": list(rules or []),
         "stages": list(stages or []),
     }
-    conn = init_db(db_path)
-    try:
+    with db.connect(db_path) as conn:
         conn.execute(
-            """INSERT OR REPLACE INTO cases
-               (case_id, created_at, scam_type, risk_level, script_hash, evidence_sha256, metadata_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (final_id, datetime.now(timezone.utc).isoformat(), scam_type, risk_level,
+            """INSERT INTO cases
+               (case_id, created_at, station_id, scam_type, risk_level, script_hash, evidence_sha256, metadata_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (final_id, datetime.now(timezone.utc).isoformat(), station_id(), scam_type, risk_level,
              compute_script_fingerprint(raw_text), image_sha256 or text_sha256, json.dumps(meta, ensure_ascii=False)),
         )
-        conn.execute("DELETE FROM indicators WHERE case_id = ?", (final_id,))
         conn.executemany(
             "INSERT INTO indicators (case_id, indicator_type, indicator_value, indicator_preview) VALUES (?, ?, ?, ?)",
             [(final_id, t, d, p) for t, d, p in pairs],
         )
-        conn.commit()
-    finally:
-        conn.close()
     return {"case_id": final_id, "stored_indicator_count": len(pairs)}
 
 
-def load_tables(db_path: Path = DEFAULT_DB_PATH):
-    """Cases and redacted indicators, for the admin view."""
-    if not Path(db_path).exists():
+def load_tables(db_path: Path = DEFAULT_DB_PATH, limit: int = 2000):
+    """Most recent cases and their redacted indicators, for the investigator view."""
+    if db.engine() == "sqlite" and not Path(db_path).exists():
         return [], []
-    conn = init_db(db_path)
-    try:
-        cases = [dict(r) for r in conn.execute(
-            "SELECT case_id, created_at, scam_type, risk_level, script_hash, evidence_sha256, metadata_json FROM cases ORDER BY created_at DESC")]
-        inds = [dict(r) for r in conn.execute(
-            "SELECT case_id, indicator_type, indicator_preview FROM indicators ORDER BY id DESC")]
-        return cases, inds
-    finally:
-        conn.close()
+    with db.connect(db_path) as conn:
+        cases = conn.query(
+            "SELECT case_id, created_at, station_id, scam_type, risk_level, script_hash, evidence_sha256, metadata_json "
+            "FROM cases ORDER BY created_at DESC LIMIT ?", (limit,))
+        ids = [c["case_id"] for c in cases]
+        inds = []
+        for k in range(0, len(ids), 500):
+            chunk = ids[k:k + 500]
+            inds += conn.query(
+                f"SELECT case_id, indicator_type, indicator_preview FROM indicators WHERE case_id IN ({','.join('?' * len(chunk))}) ORDER BY id DESC",
+                tuple(chunk))
+    return cases, inds

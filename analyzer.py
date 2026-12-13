@@ -124,6 +124,22 @@ def _wrap_untrusted(text: str) -> str:
     )
 
 
+def _api_key():
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        try:
+            import streamlit as st
+            key = st.secrets.get("GEMINI_API_KEY")
+        except Exception:
+            key = None
+    return key
+
+
+def is_configured() -> bool:
+    """True when a Gemini key and model are set, so the app can skip straight to offline mode otherwise."""
+    return bool(_api_key() and MODELS)
+
+
 def analyze_message(text: str) -> dict:
     """Mask sensitive data, ask Gemini, and return a validated result or {'error': ...}.
 
@@ -137,13 +153,7 @@ def analyze_message(text: str) -> dict:
 
     safe_text, _ = mask_sensitive(text)
 
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        try:
-            import streamlit as st
-            api_key = st.secrets.get("GEMINI_API_KEY")
-        except Exception:
-            api_key = None
+    api_key = _api_key()
     if not api_key or not MODELS:
         logger.error("Gemini is not configured (missing API key or model).")
         return {"error": "AI analysis is not set up on this server.", "_reason": "not_configured"}
