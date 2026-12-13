@@ -24,7 +24,8 @@ from examples import EXAMPLES
 from indicators import extract_indicators
 from masking import mask_sensitive, text_key
 from ocr import extract_text_from_image_bytes
-from report import build_report_html
+from report import build_chat_report_html, build_report_html
+from chat_analysis import STAGES, analyze_chat
 from rules import check_rules
 from theme import CSS, PALETTE, dial_html, nameplate_html
 
@@ -360,28 +361,166 @@ def score(result, payload):
     return rules, confidence, ai_risk, max(0, min(100, final))
 
 
-def chat_section():
-    st.caption("Finds the stages of a scam (trust, panic, secrecy, payment) in a pasted WhatsApp or Telegram chat. "
-               "This part uses keyword matching, not the AI.")
-    chat_input = st.text_area("Paste a chat transcript", height=130, key="chat_in",
-                              placeholder="[10/11/2026] Scammer: Your SIM card will be blocked…\n[10/11/2026] Me: Why?")
-    if st.button("Find scam stages", key="chat_btn"):
-        if chat_input.strip():
-            ca = parse_and_analyze_chat(chat_input)
-            st.progress(ca["max_stage_reached"] / 4, text=f"Furthest stage reached: {ca['max_stage_reached']} of 4 ({ca['total_turns']} lines read)")
-            for s in ca["kill_chain_breakdown"]:
-                if s["status"] == "TRIGGERED":
-                    st.error(f"**{s['stage_name']}** · matched: {md(', '.join(s['indicators']))}")
-                else:
-                    st.success(f"{s['stage_name']}: not found")
+CHAT_MAX_CHARS = 200_000
+COMPLIANCE_ADVICE = {
+    "Money sent": "Call 1930 right now and tell your bank to freeze the transaction. The first hour (\"golden hour\") gives the best chance of getting money back.",
+    "OTP or PIN shared": "Call your bank now to block the card or account and change your banking passwords. Report at cybercrime.gov.in.",
+    "App installed": "Turn off mobile data and Wi-Fi, uninstall the app, and have a trusted person check the phone. Tell your bank.",
+    "Details shared": "Tell your bank, watch your accounts closely, and report at cybercrime.gov.in. Lock your Aadhaar biometrics on the UIDAI site.",
+}
+
+
+def _stage_strip(result):
+    cells = []
+    for num, (name, desc) in STAGES.items():
+        if num in result["first_seen"]:
+            m = result["first_seen"][num]
+            when = m.when.strftime("%H:%M") if m.when else f"msg {m.index + 1}"
+            cells.append(f'<div class="stage on"><b>{num}. {html.escape(name)}</b><span>first at {html.escape(when)}</span></div>')
         else:
-            st.warning("Paste a chat first.")
+            cells.append(f'<div class="stage"><b>{num}. {html.escape(name)}</b><span>not seen</span></div>')
+    return '<div class="stages">' + "".join(cells) + "</div>"
+
+
+def _bubble(m, suspect, single_voice):
+    side = "them" if (single_voice or m.sender == suspect) else "me"
+    when = m.when.strftime("%d %b %H:%M") if m.when else ""
+    chips = "".join(f'<span class="chip s{st}">{html.escape(STAGES[st][0])}</span>' for st in m.stages)
+    chips += "".join(f'<span class="chip warn">{html.escape(c)}</span>' for c in m.compliance)
+    level = "hi" if m.risk >= 70 else "mid" if m.risk >= 40 else "lo"
+    return (f'<div class="bubble {side} {level}"><div class="meta">{html.escape(m.sender)}'
+            f'{" · " + html.escape(when) if when else ""}</div>'
+            f'<div class="txt">{html.escape(defang(m.text))}</div>{("<div class=chips>" + chips + "</div>") if chips else ""}</div>')
+
+
+def _load_chat_file():
+    up = st.session_state.get("chat_file")
+    if up is not None:
+        st.session_state["chat_in"] = up.getvalue()[:CHAT_MAX_CHARS * 4].decode("utf-8", errors="replace")[:CHAT_MAX_CHARS]
+
+
+def _clear_chat():
+    st.session_state.update(chat_in="", chat_raw="", chat_other=None, chat_case=None, chat_linked=[])
+
+
+def chat_mode():
+    st.caption("Paste a WhatsApp, Telegram or SMS conversation, or upload a WhatsApp chat export (.txt). "
+               "ScamKavach finds each stage of the scam, who is running it, and whether money or an OTP has already gone. "
+               "The chat is analyzed on this server only and is not stored.")
+    up = st.file_uploader("Upload a chat export (.txt)", type=["txt"], key="chat_file")
+    if up is not None:
+        st.button("Use this file", key="chat_use_file", on_click=_load_chat_file)
+    raw = st.text_area("Chat", key="chat_in", height=220, label_visibility="collapsed",
+                       placeholder="12/11/26, 10:02 am - +91 98765 43210: Hello sir, this is Inspector Rathore from Cyber Cell…\n"
+                                   "12/11/26, 10:04 am - Me: What happened?")
+    c1, c2, _ = st.columns([2, 1, 2])
+    if c1.button("Analyze chat", type="primary", width="stretch", key="chat_go"):
+        if not raw.strip():
+            st.toast("Paste or upload a chat first.")
+        else:
+            st.session_state.update(chat_raw=raw[:CHAT_MAX_CHARS], chat_other=None, chat_new=True)
+    c2.button("Clear chat", width="stretch", key="chat_clear", on_click=_clear_chat)
+
+    raw_done = st.session_state.get("chat_raw")
+    if not raw_done:
+        return
+    res = analyze_chat(raw_done, st.session_state.get("chat_other"))
+    if not res["messages"]:
+        st.warning("No messages were found. Paste the chat with one message per line, like 'Name: message'.")
+        return
+
+    if len(res["senders"]) > 1:
+        names = list(res["senders"])
+        pick = st.selectbox("Who is the other person (the possible scammer)?", names,
+                            index=names.index(res["suspect"]) if res["suspect"] in names else 0, key="chat_pick")
+        if pick != res["suspect"]:
+            st.session_state["chat_other"] = pick
+            st.rerun()
+
+    risk = res["risk"]
+    if res["compliance"]:
+        color, head, sub = PALETTE["oxide"], "Scam in progress: act now", "The chat shows money, an OTP or details may already have been given."
+    elif risk >= 70:
+        color, head, sub = PALETTE["oxide"], "High risk: this conversation follows a scam pattern", "Stop replying. Do not pay, share OTPs or install anything."
+    elif risk >= 40:
+        color, head, sub = PALETTE["amber"], "Medium risk: some scam stages appear", "Verify the person through an official number before doing anything they ask."
+    else:
+        color, head, sub = PALETTE["patina"], "Low risk: no clear scam pattern", "This is not a guarantee. Stay careful with links, payments and OTPs."
+    st.markdown(dial_html(risk, color, head, sub), unsafe_allow_html=True)
+
+    for name, m in res["compliance"]:
+        when = m.when.strftime("%d %b, %H:%M") if m.when else f"message {m.index + 1}"
+        st.markdown(f'<div class="alarm"><b>{html.escape(name)}</b> ({html.escape(when)}). '
+                    f'{html.escape(COMPLIANCE_ADVICE.get(name, ""))}</div>', unsafe_allow_html=True)
+
+    st.markdown("##### How the scam unfolded")
+    st.markdown(_stage_strip(res), unsafe_allow_html=True)
+    facts = [f"{len(res['messages'])} messages from {len(res['senders'])} people"]
+    if res["suspect"] and not res["single_voice"]:
+        facts.append(f"likely scammer: {md(res['suspect'])}")
+    if res["escalation_minutes"] is not None and len(res["stages_reached"]) >= 2:
+        facts.append(f"first to last scam stage in {res['escalation_minutes']} minutes")
+    st.caption(" · ".join(facts))
+
+    if st.session_state.pop("chat_new", False):
+        suspect_text = "\n".join(m.text for m in res["messages"] if res["single_voice"] or m.sender == res["suspect"])
+        level = "High" if risk >= 70 else "Medium" if risk >= 40 else "Low"
+        try:
+            case = record_case(raw_text=suspect_text, indicators=res["iocs"],
+                               scam_type=f"Chat, stage {res['furthest_stage']} of 5", risk_level=level,
+                               text_sha256=generate_hash(raw_done), source_type="chat",
+                               rules=res["rule_names"], stages=[STAGES[s][0] for s in res["stages_reached"]])
+            st.session_state["chat_case"] = case
+            st.session_state["chat_linked"] = find_linked_cases(res["iocs"], stages=[STAGES[s][0] for s in res["stages_reached"]],
+                                                                raw_text=suspect_text, exclude_case_id=case["case_id"])
+        except Exception as exc:
+            logger.error("Case database unavailable: %s", exc)
+            st.session_state["chat_case"], st.session_state["chat_linked"] = None, []
+
+    tl, ev, rp = st.tabs(["Timeline", "Evidence and links", "Report"])
+    with tl:
+        only = st.toggle("Show only messages with scam signs", value=len(res["messages"]) > 40, key="chat_only")
+        shown = [m for m in res["messages"] if (m.stages or m.compliance)] if only else res["messages"]
+        st.markdown('<div class="chat">' + "".join(_bubble(m, res["suspect"], res["single_voice"]) for m in shown[:400]) + "</div>",
+                    unsafe_allow_html=True)
+        if len(shown) > 400:
+            st.caption(f"Showing the first 400 of {len(shown)} messages.")
+    with ev:
+        i = res["iocs"]
+        rows = [("Link", defang(u)) for u in i["Links"]] + [("Phone", p) for p in i["Phone numbers"]] + \
+               [("UPI ID", u) for u in i["UPI IDs"]] + [("Email", e) for e in i["Emails"]]
+        st.markdown("##### Indicators sent by the other person")
+        st.code("\n".join(f"{k:<8}{v}" for k, v in rows) if rows else "None found", language="text", wrap_lines=True)
+        st.markdown("##### Stage evidence")
+        for num in res["stages_reached"]:
+            m = res["first_seen"][num]
+            st.markdown(f"- **{STAGES[num][0]}**: “{md(m.stage_evidence.get(num, ''))}” — {md(STAGES[num][1])}")
+        case = st.session_state.get("chat_case")
+        st.markdown("##### Linked earlier cases")
+        if case:
+            st.caption(f"Saved as case {case['case_id']} (chat). Only fingerprints of indicators are stored, never the chat.")
+        linked = st.session_state.get("chat_linked") or []
+        for item in linked[:10]:
+            bits = (["shares " + ", ".join(item["matched_indicators"])] if item["matched_indicators"] else []) + \
+                   (["same message template"] if item["matched_script"] else []) + \
+                   (["same scam stages"] if item["shared_stages"] else [])
+            st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
+        if not linked:
+            st.caption("No earlier case shares these indicators or this script.")
+        st.code(f"SHA-256 of the chat text: {generate_hash(raw_done)}", language="text", wrap_lines=True)
+    with rp:
+        st.download_button("Download chat report (HTML)", data=build_chat_report_html(raw_done, res, STAGES),
+                           file_name=f"{APP_NAME}_Chat_Report_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.html",
+                           mime="text/html", width="stretch")
+        st.caption("The report contains the full chat, the stage timeline, the indicators and the SHA-256 hash. "
+                   "Attach it, with your screenshots, to your complaint at cybercrime.gov.in. For money lost, call 1930.")
 
 
 # ---------------------------------------------------------------- session
 defaults = {"message": "", "result": None, "audit_log": [], "analyzed_payload": "", "analyzed_at": None,
             "live_scans": 0, "example_choice": "Choose an example", "ocr_text": "", "ocr_image_sha256": "",
-            "case": None, "linked": [], "is_admin": False}
+            "case": None, "linked": [], "is_admin": False,
+            "chat_in": "", "chat_raw": "", "chat_other": None, "chat_case": None, "chat_linked": []}
 for k, v in defaults.items():
     st.session_state.setdefault(k, v)
 
@@ -450,192 +589,193 @@ with col_news:
     news_panel()
 
 with col_main:
-    st.selectbox("Try an example (all fictional)", ["Choose an example"] + list(EXAMPLES.keys()),
-                 key="example_choice", on_change=load_example)
-    raw_message = st.text_area("Paste the suspicious SMS, email or chat", key="message", height=150,
-                               placeholder="e.g. URGENT: Your bank account is suspended. Update KYC within 24 hours at …")
-    st.caption(f"{len(raw_message):,} / {MAX_CHARS:,} characters")
-
-    with st.expander("Or read the text from a screenshot"):
-        shot = st.file_uploader("Upload a screenshot", type=["png", "jpg", "jpeg", "webp"], key="shot")
-        if shot is not None and st.button("Read text from screenshot", key="run_ocr", width="stretch"):
-            data = shot.getvalue()
-            res = extract_text_from_image_bytes(data)
-            if res.get("ok") and res.get("text"):
-                existing = st.session_state.get("message", "").strip()
-                st.session_state["message"] = f"{existing}\n\n{res['text']}".strip() if existing else res["text"]
-                st.session_state["ocr_text"] = res["text"]
-                st.session_state["ocr_image_sha256"] = compute_sha256(data)
-                st.rerun()
-            else:
-                st.warning(res.get("error") or "No text was found in that image.")
-
-    b1, b2, _ = st.columns([2, 1, 2])
-    check_clicked = b1.button("Check message", type="primary", width="stretch")
-    b2.button("Clear", on_click=clear_text, width="stretch")
-
-    if check_clicked:
-        if not raw_message.strip():
-            st.toast("Paste a message first.")
-        else:
-            with st.spinner("Masking personal numbers and checking the message…"):
-                output = run_analysis(raw_message)
-            st.session_state["result"] = output
-            st.session_state["analyzed_payload"] = raw_message
-            st.session_state["analyzed_at"] = datetime.now(timezone.utc)
-            if "error" not in output:
-                # record the case ONCE per check, then look for earlier linked cases
-                payload = raw_message
-                rules, _, _, final = score(output, payload)
-                level = "High" if final >= 70 else "Medium" if final >= 40 else "Low"
-                ioc = extract_indicators(payload)
-                stages = [s["stage_name"] for s in parse_and_analyze_chat(payload)["kill_chain_breakdown"] if s["status"] == "TRIGGERED"]
-                ocr_text = st.session_state["ocr_text"]
-                from_shot = bool(ocr_text) and ocr_text in payload
-                source = ("screenshot" if payload.strip() == ocr_text.strip() else "screenshot + typed text") if from_shot else "text"
-                try:
-                    case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
-                                       risk_level=level, text_sha256=generate_hash(payload),
-                                       image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
-                                       source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
-                    st.session_state["case"] = {**case, "source": source,
-                                                "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
-                    st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
-                except Exception as exc:          # the check itself must still work if the database is down
-                    logger.error("Case database unavailable: %s", exc)
-                    st.session_state["case"], st.session_state["linked"] = None, []
-                st.session_state["audit_log"].insert(0, {
-                    "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
-                    "verdict": str(output.get("label", "Unknown")),
-                    "snippet": raw_message[:35] + ("…" if len(raw_message) > 35 else "")})
-
-    result = st.session_state["result"]
-    payload = st.session_state["analyzed_payload"]
-    analyzed_at = st.session_state["analyzed_at"]
-    ok = bool(result) and "error" not in result
-
-    if result and not ok:
-        st.error(result["error"])
-    elif ok:
-        fallback = result.get("_engine") in ("offline", "rules")
-        label = result.get("label", "Unknown")
-        rules, confidence, ai_risk, final_risk = score(result, payload)
-        if final_risk >= 70:
-            color, headline, sub, level = PALETTE["oxide"], "High risk: this looks like a scam", "Do not reply, click links, call back or share OTPs.", "High"
-        elif final_risk >= 40:
-            color, headline, sub, level = PALETTE["amber"], "Medium risk: be careful", "Some scam signs were found. Check through the official app or number before you act.", "Medium"
-        else:
-            color, headline, sub, level = PALETTE["patina"], "Low risk: no strong scam signs", "This is not a guarantee. If anything feels off, verify it independently.", "Low"
-        st.markdown(dial_html(final_risk, color, headline, sub), unsafe_allow_html=True)
-        if fallback:
-            st.caption("Checked without Gemini, using ScamKavach's built-in offline model and rules. "
-                       "It is usually less nuanced than the AI, so treat borderline results with care.")
-
-        t1, t2, t3, t4 = st.tabs(["Verdict", "How it was scored", "What to do", "Chat analysis"])
-
-        with t1:
-            conf = f"offline model scam probability {ai_risk}%" if fallback else f"AI confidence {confidence}%"
-            st.caption(f"Classified as **{md(label)}** · {conf} · source: {md(result.get('_source'))} · "
-                       f"checked {analyzed_at.strftime('%d %b %Y, %H:%M:%S')} UTC")
-            if fallback and result.get("_drivers"):
-                st.caption("Words the offline model weighed most: " + ", ".join(md(d) for d in result["_drivers"]))
-            st.markdown("##### Red flags found in the message")
-            flags = result.get("red_flags", [])
-            st.markdown("\n".join(f"- {md(f)}" for f in flags) if flags else "None found.")
-            c_en, c_hi = st.columns(2)
-            with c_en:
-                st.markdown("##### In plain English")
-                note(result.get("explanation_en", ""))
-                st.markdown(f"**What to do:** {md(result.get('advice_en', ''))}")
-            with c_hi:
-                st.markdown("##### सरल हिंदी में")
-                note(result.get("explanation_hi", ""))
-                st.markdown(f"**क्या करें:** {md(result.get('advice_hi', ''))}")
-
-        with t2:
-            a, b = st.columns(2)
-            with a:
-                st.markdown("**Offline model risk**" if fallback else "**AI risk**")
-                st.progress(ai_risk / 100)
-                st.caption("The built-in model's probability that this is a scam." if fallback
-                           else "From the AI's label and confidence (inverted when the label is Safe).")
-            with b:
-                st.markdown("**Rule score**")
-                st.progress(min(100, rules["score"]) / 100)
-                st.caption("Points for urgency, OTP requests, fake authority, threats and payment demands.")
-            st.caption(("Overall = 60% offline model + 40% rules." if fallback else "Overall = 60% AI + 40% rules.")
-                       + " When the rule score is 60 or more, the overall score is never lower than it.")
-            st.markdown("**Rules that fired**")
-            st.markdown("\n".join(f"- **{md(n)}** (found: {md(m)})" for n, m in rules["hits"]) if rules["hits"] else "No rule-based red flags.")
-
-            st.markdown("##### What the AI would see" if fallback else "##### What the AI saw")
-            masked_text, counts = mask_sensitive(payload.strip())
-            st.caption(", ".join(f"{k}: {v}" for k, v in counts.items()) + " hidden." if counts else "No personal numbers were found to hide.")
-            st.code(masked_text, language="text", wrap_lines=True)
-
-            st.markdown("##### Indicators found (links defanged so they can't be clicked)")
-            iocs = extract_iocs(payload)
-            rows = [("Link", defang(u)) for u in iocs["urls"]] + [("Phone", p) for p in iocs["phones"]] + \
-                   [("UPI ID", u) for u in iocs["upis"]] + [("Email", e) for e in iocs["emails"]] + [("IP address", i) for i in iocs["ips"]]
-            st.code("\n".join(f"{k:<11}{v}" for k, v in rows) if rows else "None found", language="text", wrap_lines=True)
-
-            st.markdown("##### Linked earlier cases")
-            case = st.session_state.get("case")
-            if case:
-                st.caption(f"Saved as case {case['case_id']} ({case['source']}). Only fingerprints of indicators are stored.")
-            else:
-                st.caption("This check could not be saved to the case database, so linking was skipped.")
-            linked = st.session_state.get("linked") or []
-            if linked:
-                for item in linked[:10]:
-                    bits = []
-                    if item["matched_indicators"]:
-                        bits.append("shares " + ", ".join(item["matched_indicators"]))
-                    if item["matched_script"]:
-                        bits.append("same message template")
-                    if item["shared_stages"]:
-                        bits.append("same scam stages")
-                    st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
-            else:
-                st.caption("No earlier case shares these links, numbers, UPI IDs or message template.")
-
-            st.markdown("##### Integrity hash")
-            msg_hash = generate_hash(payload)
-            st.code(f"SHA-256 of the text:  {msg_hash}" + (f"\nSHA-256 of the image: {case['image_sha256']}" if case and case.get("image_sha256") else ""), language="text", wrap_lines=True)
-            st.caption("Lets anyone check that this exact text was analyzed. It does not prove who sent the message, and it does not stop someone editing a downloaded report.")
-
-        with t3:
-            st.checkbox("Read the explanation above", value=True, disabled=True)
-            st.checkbox("Do not click links or call the numbers in the message")
-            st.checkbox("If it claims to be a bank or office, check through its official app or website")
-            st.checkbox("Keep the original message and take screenshots; don't delete the chat")
-            st.checkbox("Lost money? Call 1930 now and tell your bank")
-            st.checkbox("Download the report below and attach it to your complaint")
-            generated = datetime.now(timezone.utc)
-            stamp = analyzed_at.strftime("%Y%m%d_%H%M%S")
-            iocs = extract_iocs(payload)
-            d1, d2 = st.columns(2)
-            with d1:
-                if HAS_PDF:
-                    st.download_button("Download PDF report (English)", data=generate_pdf_dossier(
-                        analyzed_at.strftime("%Y-%m-%d %H:%M:%S"), generated.strftime("%Y-%m-%d %H:%M:%S"),
-                        result, final_risk, generate_hash(payload), payload, rules, iocs),
-                        file_name=f"{APP_NAME}_Report_{stamp}.pdf", mime="application/pdf", width="stretch")
-            with d2:
-                st.download_button("Download HTML report (English + Hindi)",
-                                   data=build_report_html(payload, result, rules, final_risk, level, extract_indicators(payload), analyzed_at),
-                                   file_name=f"{APP_NAME}_Report_{stamp}.html", mime="text/html", width="stretch")
-            l1, l2 = st.columns(2)
-            l1.link_button("Report at cybercrime.gov.in", url="https://cybercrime.gov.in", width="stretch")
-            l2.link_button("Report a call or SMS (Chakshu)", url="https://sancharsaathi.gov.in/sfc/", width="stretch")
-            st.caption("For money lost to fraud, call 1930 immediately. This tool is not legal advice.")
-
-        with t4:
-            chat_section()
+    mode = st.segmented_control("What do you want to check?", ["One message", "A whole chat"],
+                                default="One message", key="mode")
+    if mode == "A whole chat":
+        chat_mode()
     else:
-        st.caption("Paste a message and press **Check message**. You'll get a risk score, the red flags, advice in English and Hindi, and a report for your complaint.")
-        with st.expander("Check a whole chat for scam stages"):
-            chat_section()
+        st.selectbox("Try an example (all fictional)", ["Choose an example"] + list(EXAMPLES.keys()),
+                     key="example_choice", on_change=load_example)
+        raw_message = st.text_area("Paste the suspicious SMS, email or chat", key="message", height=150,
+                                   placeholder="e.g. URGENT: Your bank account is suspended. Update KYC within 24 hours at …")
+        st.caption(f"{len(raw_message):,} / {MAX_CHARS:,} characters")
+
+        with st.expander("Or read the text from a screenshot"):
+            shot = st.file_uploader("Upload a screenshot", type=["png", "jpg", "jpeg", "webp"], key="shot")
+            if shot is not None and st.button("Read text from screenshot", key="run_ocr", width="stretch"):
+                data = shot.getvalue()
+                res = extract_text_from_image_bytes(data)
+                if res.get("ok") and res.get("text"):
+                    existing = st.session_state.get("message", "").strip()
+                    st.session_state["message"] = f"{existing}\n\n{res['text']}".strip() if existing else res["text"]
+                    st.session_state["ocr_text"] = res["text"]
+                    st.session_state["ocr_image_sha256"] = compute_sha256(data)
+                    st.rerun()
+                else:
+                    st.warning(res.get("error") or "No text was found in that image.")
+
+        b1, b2, _ = st.columns([2, 1, 2])
+        check_clicked = b1.button("Check message", type="primary", width="stretch")
+        b2.button("Clear", on_click=clear_text, width="stretch")
+
+        if check_clicked:
+            if not raw_message.strip():
+                st.toast("Paste a message first.")
+            else:
+                with st.spinner("Masking personal numbers and checking the message…"):
+                    output = run_analysis(raw_message)
+                st.session_state["result"] = output
+                st.session_state["analyzed_payload"] = raw_message
+                st.session_state["analyzed_at"] = datetime.now(timezone.utc)
+                if "error" not in output:
+                    # record the case ONCE per check, then look for earlier linked cases
+                    payload = raw_message
+                    rules, _, _, final = score(output, payload)
+                    level = "High" if final >= 70 else "Medium" if final >= 40 else "Low"
+                    ioc = extract_indicators(payload)
+                    stages = [s["stage_name"] for s in parse_and_analyze_chat(payload)["kill_chain_breakdown"] if s["status"] == "TRIGGERED"]
+                    ocr_text = st.session_state["ocr_text"]
+                    from_shot = bool(ocr_text) and ocr_text in payload
+                    source = ("screenshot" if payload.strip() == ocr_text.strip() else "screenshot + typed text") if from_shot else "text"
+                    try:
+                        case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
+                                           risk_level=level, text_sha256=generate_hash(payload),
+                                           image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
+                                           source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
+                        st.session_state["case"] = {**case, "source": source,
+                                                    "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
+                        st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
+                    except Exception as exc:          # the check itself must still work if the database is down
+                        logger.error("Case database unavailable: %s", exc)
+                        st.session_state["case"], st.session_state["linked"] = None, []
+                    st.session_state["audit_log"].insert(0, {
+                        "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+                        "verdict": str(output.get("label", "Unknown")),
+                        "snippet": raw_message[:35] + ("…" if len(raw_message) > 35 else "")})
+
+        result = st.session_state["result"]
+        payload = st.session_state["analyzed_payload"]
+        analyzed_at = st.session_state["analyzed_at"]
+        ok = bool(result) and "error" not in result
+
+        if result and not ok:
+            st.error(result["error"])
+        elif ok:
+            fallback = result.get("_engine") in ("offline", "rules")
+            label = result.get("label", "Unknown")
+            rules, confidence, ai_risk, final_risk = score(result, payload)
+            if final_risk >= 70:
+                color, headline, sub, level = PALETTE["oxide"], "High risk: this looks like a scam", "Do not reply, click links, call back or share OTPs.", "High"
+            elif final_risk >= 40:
+                color, headline, sub, level = PALETTE["amber"], "Medium risk: be careful", "Some scam signs were found. Check through the official app or number before you act.", "Medium"
+            else:
+                color, headline, sub, level = PALETTE["patina"], "Low risk: no strong scam signs", "This is not a guarantee. If anything feels off, verify it independently.", "Low"
+            st.markdown(dial_html(final_risk, color, headline, sub), unsafe_allow_html=True)
+            if fallback:
+                st.caption("Checked without Gemini, using ScamKavach's built-in offline model and rules. "
+                           "It is usually less nuanced than the AI, so treat borderline results with care.")
+
+            t1, t2, t3 = st.tabs(["Verdict", "How it was scored", "What to do"])
+
+            with t1:
+                conf = f"offline model scam probability {ai_risk}%" if fallback else f"AI confidence {confidence}%"
+                st.caption(f"Classified as **{md(label)}** · {conf} · source: {md(result.get('_source'))} · "
+                           f"checked {analyzed_at.strftime('%d %b %Y, %H:%M:%S')} UTC")
+                if fallback and result.get("_drivers"):
+                    st.caption("Words the offline model weighed most: " + ", ".join(md(d) for d in result["_drivers"]))
+                st.markdown("##### Red flags found in the message")
+                flags = result.get("red_flags", [])
+                st.markdown("\n".join(f"- {md(f)}" for f in flags) if flags else "None found.")
+                c_en, c_hi = st.columns(2)
+                with c_en:
+                    st.markdown("##### In plain English")
+                    note(result.get("explanation_en", ""))
+                    st.markdown(f"**What to do:** {md(result.get('advice_en', ''))}")
+                with c_hi:
+                    st.markdown("##### सरल हिंदी में")
+                    note(result.get("explanation_hi", ""))
+                    st.markdown(f"**क्या करें:** {md(result.get('advice_hi', ''))}")
+
+            with t2:
+                a, b = st.columns(2)
+                with a:
+                    st.markdown("**Offline model risk**" if fallback else "**AI risk**")
+                    st.progress(ai_risk / 100)
+                    st.caption("The built-in model's probability that this is a scam." if fallback
+                               else "From the AI's label and confidence (inverted when the label is Safe).")
+                with b:
+                    st.markdown("**Rule score**")
+                    st.progress(min(100, rules["score"]) / 100)
+                    st.caption("Points for urgency, OTP requests, fake authority, threats and payment demands.")
+                st.caption(("Overall = 60% offline model + 40% rules." if fallback else "Overall = 60% AI + 40% rules.")
+                           + " When the rule score is 60 or more, the overall score is never lower than it.")
+                st.markdown("**Rules that fired**")
+                st.markdown("\n".join(f"- **{md(n)}** (found: {md(m)})" for n, m in rules["hits"]) if rules["hits"] else "No rule-based red flags.")
+
+                st.markdown("##### What the AI would see" if fallback else "##### What the AI saw")
+                masked_text, counts = mask_sensitive(payload.strip())
+                st.caption(", ".join(f"{k}: {v}" for k, v in counts.items()) + " hidden." if counts else "No personal numbers were found to hide.")
+                st.code(masked_text, language="text", wrap_lines=True)
+
+                st.markdown("##### Indicators found (links defanged so they can't be clicked)")
+                iocs = extract_iocs(payload)
+                rows = [("Link", defang(u)) for u in iocs["urls"]] + [("Phone", p) for p in iocs["phones"]] + \
+                       [("UPI ID", u) for u in iocs["upis"]] + [("Email", e) for e in iocs["emails"]] + [("IP address", i) for i in iocs["ips"]]
+                st.code("\n".join(f"{k:<11}{v}" for k, v in rows) if rows else "None found", language="text", wrap_lines=True)
+
+                st.markdown("##### Linked earlier cases")
+                case = st.session_state.get("case")
+                if case:
+                    st.caption(f"Saved as case {case['case_id']} ({case['source']}). Only fingerprints of indicators are stored.")
+                else:
+                    st.caption("This check could not be saved to the case database, so linking was skipped.")
+                linked = st.session_state.get("linked") or []
+                if linked:
+                    for item in linked[:10]:
+                        bits = []
+                        if item["matched_indicators"]:
+                            bits.append("shares " + ", ".join(item["matched_indicators"]))
+                        if item["matched_script"]:
+                            bits.append("same message template")
+                        if item["shared_stages"]:
+                            bits.append("same scam stages")
+                        st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
+                else:
+                    st.caption("No earlier case shares these links, numbers, UPI IDs or message template.")
+
+                st.markdown("##### Integrity hash")
+                msg_hash = generate_hash(payload)
+                st.code(f"SHA-256 of the text:  {msg_hash}" + (f"\nSHA-256 of the image: {case['image_sha256']}" if case and case.get("image_sha256") else ""), language="text", wrap_lines=True)
+                st.caption("Lets anyone check that this exact text was analyzed. It does not prove who sent the message, and it does not stop someone editing a downloaded report.")
+
+            with t3:
+                st.checkbox("Read the explanation above", value=True, disabled=True)
+                st.checkbox("Do not click links or call the numbers in the message")
+                st.checkbox("If it claims to be a bank or office, check through its official app or website")
+                st.checkbox("Keep the original message and take screenshots; don't delete the chat")
+                st.checkbox("Lost money? Call 1930 now and tell your bank")
+                st.checkbox("Download the report below and attach it to your complaint")
+                generated = datetime.now(timezone.utc)
+                stamp = analyzed_at.strftime("%Y%m%d_%H%M%S")
+                iocs = extract_iocs(payload)
+                d1, d2 = st.columns(2)
+                with d1:
+                    if HAS_PDF:
+                        st.download_button("Download PDF report (English)", data=generate_pdf_dossier(
+                            analyzed_at.strftime("%Y-%m-%d %H:%M:%S"), generated.strftime("%Y-%m-%d %H:%M:%S"),
+                            result, final_risk, generate_hash(payload), payload, rules, iocs),
+                            file_name=f"{APP_NAME}_Report_{stamp}.pdf", mime="application/pdf", width="stretch")
+                with d2:
+                    st.download_button("Download HTML report (English + Hindi)",
+                                       data=build_report_html(payload, result, rules, final_risk, level, extract_indicators(payload), analyzed_at),
+                                       file_name=f"{APP_NAME}_Report_{stamp}.html", mime="text/html", width="stretch")
+                l1, l2 = st.columns(2)
+                l1.link_button("Report at cybercrime.gov.in", url="https://cybercrime.gov.in", width="stretch")
+                l2.link_button("Report a call or SMS (Chakshu)", url="https://sancharsaathi.gov.in/sfc/", width="stretch")
+                st.caption("For money lost to fraud, call 1930 immediately. This tool is not legal advice.")
+
+        else:
+            st.caption("Paste a message and press **Check message**. You'll get a risk score, the red flags, advice in English and Hindi, and a report for your complaint.")
 
 # ---------------------------------------------------------------- investigator view (signed-in only)
 if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):

@@ -102,3 +102,42 @@ def build_report_html(message, result, rules, final_risk, level, indicators, ana
         "<!DOCTYPE html><html><head><meta charset='utf-8'>"
         f"<title>{e(report_id)}</title><style>{CSS}</style></head><body>{body}</body></html>"
     )
+
+def build_chat_report_html(raw_chat, res, stages, generated_at=None):
+    """Self-contained HTML report for a whole-chat analysis. All chat text is escaped."""
+    generated = generated_at or datetime.now(timezone.utc)
+    sha = hashlib.sha256(raw_chat.encode("utf-8")).hexdigest()
+    e = lambda s: html.escape(str(s))
+    rid = "SKC-" + generated.strftime("%Y%m%d-%H%M%S") + "-" + sha[:6].upper()
+    stage_rows = "".join(
+        f"<tr><td>{n}. {e(stages[n][0])}</td><td>"
+        + (e(res['first_seen'][n].when.strftime('%d %b %Y %H:%M')) if n in res['first_seen'] and res['first_seen'][n].when
+           else ("seen" if n in res['first_seen'] else "not seen"))
+        + f"</td><td>{e(res['first_seen'][n].stage_evidence.get(n, '')) if n in res['first_seen'] else ''}</td></tr>"
+        for n in stages)
+    comp = "".join(f"<li><b>{e(c)}</b>: {e(m.sender)}, {e(m.when.strftime('%d %b %Y %H:%M') if m.when else 'message ' + str(m.index + 1))}</li>"
+                   for c, m in res["compliance"]) or "<li>None detected</li>"
+    inds = "".join(f"<p><b>{e(k)}</b></p>{_list(v)}" for k, v in res["iocs"].items())
+    msgs = "".join(
+        f"<tr><td>{e(m.when.strftime('%d %b %H:%M') if m.when else m.index + 1)}</td><td>{e(m.sender)}</td>"
+        f"<td>{e(m.text)}</td><td>{e(', '.join(stages[s][0] for s in m.stages))}</td></tr>" for m in res["messages"])
+    body = f"""
+<h1>ScamKavach Chat Analysis Report</h1>
+<table class="t small"><tr><td><b>Report ID</b></td><td>{e(rid)}</td></tr>
+<tr><td><b>Generated</b></td><td>{_fmt(generated)}</td></tr>
+<tr><td><b>Messages</b></td><td>{len(res['messages'])} from {len(res['senders'])} people</td></tr>
+<tr><td><b>Likely scammer</b></td><td>{e(res['suspect'] or 'unknown')}</td></tr>
+<tr><td><b>Risk</b></td><td>{res['risk']}/100; furthest stage {res['furthest_stage']} of 5</td></tr></table>
+<h2>1. Scam stages</h2><table class="t"><tr><td><b>Stage</b></td><td><b>First seen</b></td><td><b>Evidence</b></td></tr>{stage_rows}</table>
+<h2>2. Has the person already complied?</h2><ul>{comp}</ul>
+<h2>3. Indicators sent by the other person</h2>{inds}
+<h2>4. Full conversation</h2><table class="t small">{msgs}</table>
+<p><b>SHA-256 of the chat text:</b> <span class="hash">{sha}</span></p>
+<p class="small">The hash covers the exact chat text analyzed. It does not prove who sent the messages; keep the original chat and phone.</p>
+<h2>5. What to do now</h2><ul><li>Money lost? Call <b>1930</b> immediately and inform your bank.</li>
+<li>Report at <b>cybercrime.gov.in</b> and attach this report with screenshots.</li>
+<li>Do not delete the chat. Block the number only after saving evidence.</li></ul>
+<p class="small">Automated preliminary analysis by an AI-assisted prototype. Not legal advice; does not replace a police complaint or certified forensic examination.</p>
+"""
+    return ("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            f"<title>{e(rid)}</title><style>{CSS}</style></head><body>{body}</body></html>")
