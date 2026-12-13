@@ -24,6 +24,11 @@ The model and the rules are always combined, and strong rule evidence can never 
 
 Training data: the [UCI SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection) (Almeida & Hidalgo, 2011, CC BY 4.0) and ScamKavach's own fictional Hindi, Hinglish and English examples.
 
+### Where cases are stored
+- **Permanent (recommended):** set `DATABASE_URL` to a PostgreSQL database, such as a free [Supabase](https://supabase.com) or [Neon](https://neon.tech) project or a police-run server. Tables are created automatically on first use. Every station or deployment can point at the same database, and `STATION_ID` records which one saved each case.
+- **Temporary (default):** without `DATABASE_URL`, cases go to a local SQLite file, `scam_cases.db`. Streamlit Community Cloud wipes it whenever the app restarts.
+- If the database can't be reached, checks still work; that check just isn't saved or linked.
+
 ### Privacy and security design
 - Phone, Aadhaar, card, account and PAN numbers, OTPs, CVVs and passwords are masked before any text is sent to the AI. Masking is pattern-based and can miss things.
 - **The message text is never stored.** For case linking, indicators are stored only as keyed HMAC-SHA256 fingerprints with a redacted preview.
@@ -37,7 +42,7 @@ pip install -r requirements.txt          # also install the tesseract-ocr system
 cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then fill in the values
 streamlit run app.py
 ```
-Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY`, `CASE_LINK_KEY`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
+Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY` (optional), `CASE_LINK_KEY`, `DATABASE_URL`, `STATION_ID`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
 
 ### Limits
 An AI-assisted prototype. Results can be wrong, especially for short or ambiguous messages and untested languages. It is not legal advice and does not replace a police complaint or a certified forensic examination.

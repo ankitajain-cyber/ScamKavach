@@ -19,6 +19,7 @@ from defusedxml import ElementTree as SafeET
 from analyzer import analyze_message, is_configured
 import offline_model
 from case_linker import compute_sha256, find_linked_cases, load_tables, record_case
+import db
 from examples import EXAMPLES
 from indicators import extract_indicators
 from masking import mask_sensitive, text_key
@@ -492,13 +493,17 @@ with col_main:
                 ocr_text = st.session_state["ocr_text"]
                 from_shot = bool(ocr_text) and ocr_text in payload
                 source = ("screenshot" if payload.strip() == ocr_text.strip() else "screenshot + typed text") if from_shot else "text"
-                case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
-                                   risk_level=level, text_sha256=generate_hash(payload),
-                                   image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
-                                   source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
-                st.session_state["case"] = {**case, "source": source,
-                                            "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
-                st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
+                try:
+                    case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
+                                       risk_level=level, text_sha256=generate_hash(payload),
+                                       image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
+                                       source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
+                    st.session_state["case"] = {**case, "source": source,
+                                                "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
+                    st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
+                except Exception as exc:          # the check itself must still work if the database is down
+                    logger.error("Case database unavailable: %s", exc)
+                    st.session_state["case"], st.session_state["linked"] = None, []
                 st.session_state["audit_log"].insert(0, {
                     "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
                     "verdict": str(output.get("label", "Unknown")),
@@ -578,6 +583,8 @@ with col_main:
             case = st.session_state.get("case")
             if case:
                 st.caption(f"Saved as case {case['case_id']} ({case['source']}). Only fingerprints of indicators are stored.")
+            else:
+                st.caption("This check could not be saved to the case database, so linking was skipped.")
             linked = st.session_state.get("linked") or []
             if linked:
                 for item in linked[:10]:
@@ -634,14 +641,21 @@ with col_main:
 if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     st.divider()
     st.markdown("### Case database (investigators only)")
-    cases, inds = load_tables()
+    st.caption(f"Storage: {db.describe()}.")
+    try:
+        cases, inds = load_tables()
+    except Exception as exc:
+        logger.error("Case database unavailable: %s", exc)
+        cases, inds = [], []
+        st.error("The case database could not be reached. Check DATABASE_URL in the app's secrets.")
     if not cases:
         st.caption("No cases recorded yet.")
     else:
         repeats = len([c["script_hash"] for c in cases]) - len({c["script_hash"] for c in cases})
         k1, k2, k3 = st.columns(3)
         k1.metric("Cases", len(cases)); k2.metric("Indicators", len(inds)); k3.metric("Repeated templates", repeats)
-        st.dataframe([{"Case ID": c["case_id"], "Time (UTC)": c["created_at"][:19], "Type": c["scam_type"],
+        st.dataframe([{"Case ID": c["case_id"], "Time (UTC)": c["created_at"][:19], "Station": c.get("station_id") or "",
+                       "Type": c["scam_type"],
                        "Risk": c["risk_level"], "Template": c["script_hash"]} for c in cases], width="stretch", hide_index=True)
         st.dataframe([{"Case ID": i["case_id"], "Type": i["indicator_type"], "Preview": i["indicator_preview"]} for i in inds],
                      width="stretch", hide_index=True)
