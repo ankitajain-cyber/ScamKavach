@@ -56,6 +56,7 @@ p, li { line-height: 1.6; }
   border: 1px solid #7E9094 !important; border-radius: 4px !important; background: #FFFFFF !important; }
 .stTextArea textarea, .stTextInput input { border: 0 !important; }
 .stTextArea div[data-baseweb="textarea"]:focus-within, .stTextInput div[data-baseweb="input"]:focus-within { border-color: var(--teal) !important; box-shadow: 0 0 0 1px var(--teal); }
+[data-testid="stForm"] [data-testid="InputInstructions"] { display: none; }   /* covers the password box in the narrow sidebar */
 div[data-testid="stFileUploaderDropzone"] { background: var(--tint); border: 1px dashed #7E9094; border-radius: 4px; }
 
 .stApp button[kind^="primary"], .stApp button[kind^="secondary"], .stApp a[data-testid^="stBaseLinkButton"] {
