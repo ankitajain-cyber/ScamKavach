@@ -40,7 +40,7 @@ def load(path):
 
 
 def offline_risk(text, rule_score):
-    prob = offline_model.scam_probability(text) if offline_model.available() else rule_score / 100
+    prob = offline_model.assess(text)[0] if offline_model.available() else rule_score / 100
     return max(round(0.6 * prob * 100 + 0.4 * rule_score), rule_score if rule_score >= 60 else 0)
 
 

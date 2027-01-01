@@ -1,14 +1,15 @@
 """Transparent rule-based checks for common Indian scam patterns (English, Hindi, Hinglish).
 
 Each rule: (name, points, patterns, exclusions). A rule fires once if any pattern
-matches the lowercased text and no exclusion matches. Scores add up to 100 max.
+matches the lowercased text and no exclusion matches in the same sentence, so a
+harmless sentence added at the end cannot switch a rule off. Scores add up to 100 max.
 """
 import re
 
 RULES = [
     ("Contains a link", 15,
      [r"https?://", r"www\.", r"\b(?:bit\.ly|tinyurl\.com|cutt\.ly|rb\.gy|is\.gd|t\.co)/",
-      r"\b[\w-]+\.(?:xyz|top|link|click|online|site|info|shop|live|app)\b"], []),
+      r"(?<![\w-])[\w-]+\.(?:xyz|top|link|click|online|site|info|shop|live|app)\b"], []),
     ("Asks for OTP / PIN / CVV", 25,
      [r"\b(?:send|share|tell|give|forward|bata\w*|bhej\w*|de\s?do)\b[^.\n]{0,40}\b(?:otp|pin|cvv|code)\b",
       r"\b(?:otp|pin|cvv)\b[^.\n]{0,40}\b(?:send|share|tell|bata\w*|bhej\w*|de\s?do|reply)\b",
@@ -68,14 +69,41 @@ RULES = [
 _COMPILED = [(n, p, [re.compile(x) for x in pats], [re.compile(x) for x in excl]) for n, p, pats, excl in RULES]
 
 
+# A full stop after "Rs" does not end a sentence.
+_SENTENCE_END = re.compile(r"(?<!\brs)[.!?।]+(?=\s|$)|\n+")
+
+
+def _sentences(text):
+    """(start, end) of every sentence."""
+    spans, start = [], 0
+    for m in _SENTENCE_END.finditer(text):
+        spans.append((start, m.end()))
+        start = m.end()
+    return spans + [(start, len(text))]
+
+
+def suspicious_part(text):
+    """Only the sentences where a rule fires, or "" when none does."""
+    parts = [text[a:b] for a, b in _sentences(text or "")]
+    return " ".join(p.strip() for p in parts if check_rules(p)["hits"])
+
+
+def _blank_excluded(text, spans, excludes):
+    """Blank out the sentences that contain an exclusion, keeping every position the same."""
+    kept = [" " * (b - a) if any(e.search(text, a, b) for e in excludes) else text[a:b] for a, b in spans]
+    return "".join(kept)
+
+
 def check_rules(text):
     lowered = (text or "").lower()
+    spans = _sentences(lowered)
     hits, score = [], 0
     for name, points, patterns, excludes in _COMPILED:
+        searched = lowered
         if any(e.search(lowered) for e in excludes):
-            continue
+            searched = _blank_excluded(lowered, spans, excludes)
         for pattern in patterns:
-            match = pattern.search(lowered)
+            match = pattern.search(searched)
             if match:
                 hits.append((name, match.group(0)))
                 score += points

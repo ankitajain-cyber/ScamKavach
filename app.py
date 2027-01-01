@@ -23,7 +23,7 @@ from scamkavach.case_linker import (compute_sha256, count_cases, find_linked_cas
                                     load_ignored, load_shared, load_tables, match_rows, record_case, restore_detail)
 from scamkavach.chat_analysis import STAGES, analyze_chat
 from scamkavach.examples import EXAMPLES
-from scamkavach.indicators import extract_indicators
+from scamkavach.indicators import defang, extract_indicators
 from scamkavach.login_guard import LoginGuard
 from scamkavach.masking import mask_sensitive, text_key
 from scamkavach.network import find_networks, network_dot, part_to_draw, possible_repeats
@@ -61,18 +61,6 @@ def secret(name, default=None):
         return st.secrets.get(name, default)
     except Exception:
         return default
-
-
-_URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"']+|\b[\w.-]+\.(?:com|in|xyz|net|org|info|top|link|ly|co|io|app|online|site)\b[^\s<>\"']*")
-
-
-def defang(text: str) -> str:
-    """Make links unclickable the way analysts do: hxxps://bad[.]example"""
-    def fix(m):
-        u = m.group(0)
-        u = re.sub(r"(?i)^http", "hxxp", u)
-        return u.replace(".", "[.]")
-    return _URL.sub(fix, text or "")
 
 
 _MD = re.compile(r"([\\`*_{}\[\]()#+!|<>~$])")
@@ -303,7 +291,7 @@ def local_result(text, reason):
     rules = check_rules(text)
     names = [n for n, _ in rules["hits"]]
     if offline_model.available():
-        prob, drivers = offline_model.explain(text)
+        prob, drivers = offline_model.assess(text)
         engine, model_name = "offline", "built-in offline model + rules"
     else:
         prob, drivers = rules["score"] / 100, []
@@ -956,7 +944,7 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     else:
         k1, k2, k3 = st.columns(3)
         k1.metric("Cases", total["cases"]); k2.metric("Indicators", total["indicators"])
-        k3.metric("Repeated templates", total["cases"] - total["templates"])
+        k3.metric("Repeated templates", total["repeated"])
         if total["cases"] > len(cases):
             st.caption(f"These two tables list the latest {len(cases):,} cases. Connected cases, below, covers all {total['cases']:,}.")
         st.dataframe([{"Case ID": c["case_id"], "Time (UTC)": c["created_at"][:19], "Station": c.get("station_id") or "",

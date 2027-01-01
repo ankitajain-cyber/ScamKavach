@@ -6,21 +6,21 @@ so the UI still tells users not to paste personal data.
 import hashlib
 import re
 
-from .indicators import ACCOUNT_RE, PHONE_RE, UTR_RE
+from .indicators import ACCOUNT_RE, PHONE_RE, UTR_RE, clean
 
 _EN = r"\b(?:otp|one[\s-]*time[\s-]*password|passcode|verification\s+code|code|pin)\b"
 _HI = r"(?:ओटीपी|पिन|कोड)"  # Devanagari: \b does not work around vowel signs
 _KEYWORDS = rf"(?:{_EN}|{_HI})"
 
 # OTP/PIN: a 4-8 digit number with a keyword before OR after it, in English or Hindi.
-_OTP_AFTER = re.compile(rf"(?i)({_KEYWORDS}[^\d\n]{{0,30}})(\d{{4,8}}|\d(?:[ -]\d){{3,7}})(?!\d)")
-_OTP_BEFORE = re.compile(rf"(?i)(?<!\d)(\d{{4,8}})(?!\d)(?=[^\d\n]{{0,30}}{_KEYWORDS})")
+_OTP_AFTER = re.compile(rf"(?i)({_KEYWORDS}[^\d]{{0,30}})(\d{{4,8}}|\d(?:[ -]\d){{3,7}}|\d{{2,3}}(?:[ -]\d{{2,3}}){{1,2}})(?!\d)")
+_OTP_BEFORE = re.compile(rf"(?i)(?<!\d)(\d{{4,8}})(?!\d)(?=[^\d]{{0,30}}{_KEYWORDS})")
 _CVV = re.compile(r"(?i)(\bcvv\b[^\d\n]{0,15})(\d{3,4})(?!\d)")
-_PASSWORD = re.compile(r"(?i)(\b(?:password|passwd|pwd|पासवर्ड)\b\s*[:=\-]?\s*)(\S+)")
-_CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_AADHAAR = re.compile(r"(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)")
-_ACCOUNT = re.compile(r"(?i)(\b(?:a/?c|acct|account)(?:\s*(?:no|number))?\.?\s*[:#-]?\s*)(\d{9,18})(?!\d)")
-_PAN = re.compile(r"(?i)\b[a-z]{5}\d{4}[a-z]\b")
+_PASSWORD = re.compile(r"(?i)(\b(?:password|passwd|pwd|पासवर्ड)\b\s{0,5}[:=\-]?\s{0,5})(\S+)")
+_CARD = re.compile(r"(?<!\d)(?:\d[ .-]?){12,18}\d(?!\d)")
+_AADHAAR = re.compile(r"(?<!\d)\d{4}[ .-]?\d{4}[ .-]?\d{4}(?!\d)")
+_ACCOUNT = re.compile(r"(?i)(\b(?:a/?c|acct|account)(?:\s{0,5}(?:no|number))?\.?\s{0,5}[:#-]?\s{0,5})(\d{9,18})(?!\d)")
+_PAN = re.compile(r"\b(?:[A-Za-z]{5}\d{4}[A-Za-z]|[A-Z]{5}[ -]\d{4}[ -]?[A-Z])\b")
 
 
 def text_key(text):
@@ -37,7 +37,7 @@ def mask_sensitive(text):
     """Return (masked_text, counts) with OTPs, card/Aadhaar/account numbers,
     phone numbers, PAN, CVV and passwords replaced by placeholders."""
     counts = {}
-    out = text or ""
+    out = clean(text)
 
     def sub(pattern, repl, name):
         nonlocal out
