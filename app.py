@@ -1,5 +1,4 @@
 import hashlib
-import hmac
 import html
 import io
 import json
@@ -18,10 +17,11 @@ from defusedxml import ElementTree as SafeET
 
 from scamkavach import DATA_DIR, db, offline_model
 from scamkavach.analyzer import analyze_message, is_configured
-from scamkavach.case_linker import compute_sha256, find_linked_cases, load_tables, record_case
+from scamkavach.case_linker import compute_sha256, find_linked_cases, key_problem, load_tables, record_case
 from scamkavach.chat_analysis import STAGES, analyze_chat
 from scamkavach.examples import EXAMPLES
 from scamkavach.indicators import extract_indicators
+from scamkavach.login_guard import LoginGuard
 from scamkavach.masking import mask_sensitive, text_key
 from scamkavach.ocr import extract_text_from_image_bytes
 from scamkavach.report import build_chat_report_html, build_report_html
@@ -472,7 +472,7 @@ def chat_mode():
             st.session_state["chat_linked"] = find_linked_cases(res["iocs"], stages=[STAGES[s][0] for s in res["stages_reached"]],
                                                                 raw_text=suspect_text, exclude_case_id=case["case_id"])
         except Exception as exc:
-            logger.error("Case database unavailable: %s", exc)
+            logger.error("Case not saved: %s", exc)
             st.session_state["chat_case"], st.session_state["chat_linked"] = None, []
 
     tl, ev, rp = st.tabs(["Timeline", "Evidence and links", "Report"])
@@ -497,13 +497,15 @@ def chat_mode():
         st.markdown("##### Linked earlier cases")
         if case:
             st.caption(f"Saved as case {case['case_id']} (chat). Only fingerprints of indicators are stored, never the chat.")
+        else:
+            st.caption(not_saved_note())
         linked = st.session_state.get("chat_linked") or []
         for item in linked[:10]:
             bits = (["shares " + ", ".join(item["matched_indicators"])] if item["matched_indicators"] else []) + \
                    (["same message template"] if item["matched_script"] else []) + \
                    (["same scam stages"] if item["shared_stages"] else [])
             st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
-        if not linked:
+        if case and not linked:
             st.caption("No earlier case shares these indicators or this script.")
         st.code(f"SHA-256 of the chat text: {generate_hash(raw_done)}", language="text", wrap_lines=True)
     with rp:
@@ -512,6 +514,21 @@ def chat_mode():
                            mime="text/html", width="stretch")
         st.caption("The report contains the full chat, the stage timeline, the indicators and the SHA-256 hash. "
                    "Attach it, with your screenshots, to your complaint at cybercrime.gov.in. For money lost, call 1930.")
+
+
+# ---------------------------------------------------------------- sign-in and case saving
+@st.cache_resource
+def login_guard():
+    """One wrong-password counter shared by every visitor."""
+    return LoginGuard()
+
+
+def not_saved_note():
+    """Tell the user why a check was not saved or linked."""
+    if key_problem():
+        return ("Case saving and linking are switched off because this server has no private case key. "
+                "The check itself is not affected.")
+    return "This check could not be saved to the case database, so linking was skipped."
 
 
 # ---------------------------------------------------------------- session
@@ -572,11 +589,15 @@ with st.sidebar:
         else:
             pw = st.text_input("Password", type="password", key="admin_pw")
             if st.button("Sign in", key="signin"):
-                ok = hmac.compare_digest(pw.encode(), str(admin_pw).encode())
+                ok = login_guard().try_password(pw, str(admin_pw))
                 st.session_state["is_admin"] = ok
                 if not ok:
-                    time.sleep(1)
-                    st.error("Wrong password.")
+                    wait = login_guard().minutes_left()
+                    if wait:
+                        logger.warning("Investigator sign-in is locked after repeated wrong passwords.")
+                        st.error(f"Too many wrong passwords. Try again in {wait} min.")
+                    else:
+                        st.error("Wrong password.")
     st.caption("v2.0 · prototype")
 
 # ---------------------------------------------------------------- main
@@ -644,7 +665,7 @@ with col_main:
                                                     "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
                         st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
                     except Exception as exc:          # the check itself must still work if the database is down
-                        logger.error("Case database unavailable: %s", exc)
+                        logger.error("Case not saved: %s", exc)
                         st.session_state["case"], st.session_state["linked"] = None, []
                     st.session_state["audit_log"].insert(0, {
                         "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
@@ -726,7 +747,7 @@ with col_main:
                 if case:
                     st.caption(f"Saved as case {case['case_id']} ({case['source']}). Only fingerprints of indicators are stored.")
                 else:
-                    st.caption("This check could not be saved to the case database, so linking was skipped.")
+                    st.caption(not_saved_note())
                 linked = st.session_state.get("linked") or []
                 if linked:
                     for item in linked[:10]:
@@ -738,7 +759,7 @@ with col_main:
                         if item["shared_stages"]:
                             bits.append("same scam stages")
                         st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
-                else:
+                elif case:
                     st.caption("No earlier case shares these links, numbers, UPI IDs or message template.")
 
                 st.markdown("##### Integrity hash")
@@ -780,6 +801,8 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     st.divider()
     st.markdown("### Case database (investigators only)")
     st.caption(f"Storage: {db.describe()}.")
+    if key_problem():
+        st.warning(f"New cases are not being saved or linked. {key_problem()} Add a private key to the app's secrets.")
     try:
         cases, inds = load_tables()
     except Exception as exc:
