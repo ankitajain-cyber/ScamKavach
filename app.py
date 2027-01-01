@@ -19,8 +19,9 @@ from defusedxml import ElementTree as SafeET
 from scamkavach import DATA_DIR, db, offline_model
 from scamkavach.ai_pause import AiPause
 from scamkavach.analyzer import analyze_message, is_configured
-from scamkavach.case_linker import (compute_sha256, count_cases, find_linked_cases, ignore_detail, key_problem, load_evidence,
-                                    load_ignored, load_shared, load_tables, match_rows, record_case, restore_detail)
+from scamkavach.case_linker import (compute_sha256, count_cases, find_linked_cases, ignore_detail, key_problem, load_activity,
+                                    load_evidence, load_ignored, load_shared, load_tables, log_activity, match_rows, record_case,
+                                    restore_detail)
 from scamkavach.chat_analysis import STAGES, analyze_chat
 from scamkavach.examples import EXAMPLES
 from scamkavach.indicators import defang, extract_indicators
@@ -520,6 +521,14 @@ def login_guard():
     return LoginGuard()
 
 
+def note_activity(action):
+    """Log a sign-in event. Signing in must still work when the database is down, so a failure only goes to the server log."""
+    try:
+        log_activity(action)
+    except Exception as exc:
+        logger.error("Activity not logged (%s): %s", action, exc)
+
+
 NO_LINKS = "No saved case shares these links, numbers, accounts, UPI IDs or message template."
 
 
@@ -717,13 +726,19 @@ with st.sidebar:
             st.caption("Signed in.")
             if st.button("Sign out", key="signout"):
                 st.session_state["is_admin"] = False
+                note_activity("Signed out")
         else:
             pw = st.text_input("Password", type="password", key="admin_pw")
             if st.button("Sign in", key="signin"):
+                was_locked = login_guard().minutes_left() > 0
                 ok = login_guard().try_password(pw, str(admin_pw))
                 st.session_state["is_admin"] = ok
-                if not ok:
+                if ok:
+                    note_activity("Signed in")
+                else:
                     wait = login_guard().minutes_left()
+                    if not was_locked:      # tries during a lock are refused unread; logging them would let anyone flood the log
+                        note_activity("Wrong password, sign-in locked" if wait else "Wrong password")
                     if wait:
                         logger.warning("Investigator sign-in is locked after repeated wrong passwords.")
                         st.error(f"Too many wrong passwords. Try again in {wait} min.")
@@ -933,11 +948,12 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     try:
         cases, inds = load_tables()
         ignored = load_ignored()
+        activity = load_activity()
         total = count_cases()
         networks = find_networks(load_shared())
     except Exception as exc:
         logger.error("Case database unavailable: %s", exc)
-        cases, inds, ignored = [], [], []
+        cases, inds, ignored, activity = [], [], [], None
         st.error("The case database could not be reached. Check DATABASE_URL in the app's secrets.")
     if not cases:
         st.caption("No cases recorded yet.")
@@ -964,6 +980,13 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
         ignored_list(ignored)
         st.caption("Cases saved under an older key appear in separate networks from newer ones.")
         st.caption("Indicator values are stored only as keyed fingerprints; previews are redacted and links are defanged.")
+    if activity is not None:
+        st.markdown("##### Activity log")
+        if activity:
+            st.dataframe([{"Time (UTC)": a["created_at"][:19].replace("T", " "), "Station": a["station_id"] or "", "Action": a["action"],
+                           "Detail": a["detail"]} for a in activity], width="stretch", hide_index=True)
+        st.caption("The latest 500 entries: sign-ins, wrong passwords, saved cases, and details marked or undone. All investigators "
+                   "share one password, so the log shows what happened and when, not who did it.")
 
 st.divider()
 st.caption("ScamKavach is an AI-assisted prototype. Results can be wrong. Not legal advice.")
