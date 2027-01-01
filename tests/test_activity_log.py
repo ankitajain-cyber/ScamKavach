@@ -122,3 +122,19 @@ def test_visitors_cannot_see_the_log(app):
     app.run()
     check(app)
     assert "Activity log" not in " ".join(m.value for m in app.markdown) and "sign-ins" not in captions(app)
+
+
+def test_a_blank_password_is_not_counted_as_a_guess(app, tmp_path):
+    app.run()
+    for _ in range(6):
+        sign_in(app, "")
+        assert [e.value for e in app.error] == ["Type the password first."]
+    sign_in(app, "right-password")
+    assert app.session_state["is_admin"]
+    assert actions(tmp_path / "cases.db") == ["Signed in"]
+
+
+def test_the_password_box_and_button_are_one_form(app):
+    """Outside a form, pressing Tab before clicking sent an empty password."""
+    app.run()
+    assert app.text_input(key="admin_pw").proto.form_id == app.button(key="signin").proto.form_id == "signin_form"

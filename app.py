@@ -728,8 +728,13 @@ with st.sidebar:
                 st.session_state["is_admin"] = False
                 note_activity("Signed out")
         else:
-            pw = st.text_input("Password", type="password", key="admin_pw")
-            if st.button("Sign in", key="signin"):
+            # A form sends the typed password with the click. Outside one, pressing Tab first lost it.
+            with st.form("signin_form", border=False):
+                pw = st.text_input("Password", type="password", key="admin_pw")
+                clicked = st.form_submit_button("Sign in", key="signin")
+            if clicked and not pw:
+                st.error("Type the password first.")        # not a guess, so it does not count towards the lock
+            elif clicked:
                 was_locked = login_guard().minutes_left() > 0
                 ok = login_guard().try_password(pw, str(admin_pw))
                 st.session_state["is_admin"] = ok
