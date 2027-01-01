@@ -1,0 +1,245 @@
+{
+ "about": "30 invented complaints for the demo. No real people, numbers, accounts or cases. Web addresses use .example, which is reserved for examples.",
+ "complaints": [
+  {
+   "id": "DEMO-01",
+   "date": "2026-11-01",
+   "station": "Station 5",
+   "type": "Fake customer care",
+   "amount": 31000,
+   "text": "Courier helpline number from the internet was fake. He called back from 6000000033."
+  },
+  {
+   "id": "DEMO-02",
+   "date": "2026-11-03",
+   "station": "Station 1",
+   "type": "Investment",
+   "amount": 310000,
+   "text": "Trading group promised 40% profit. I paid to FASTPAY.HELP@demobank. When I asked to withdraw, a lady called from 60000 00012 and asked for more tax."
+  },
+  {
+   "id": "DEMO-03",
+   "date": "2026-11-05",
+   "station": "Station 5",
+   "type": "Digital arrest",
+   "amount": 210000,
+   "text": "Video call from a man in police uniform. He said money laundering case. I sent money to account no 000770011111."
+  },
+  {
+   "id": "DEMO-04",
+   "date": "2026-11-07",
+   "station": "Station 2",
+   "type": "Traffic challan",
+   "amount": 11000,
+   "text": "Got an e-challan app file on WhatsApp. After installing it money was deducted."
+  },
+  {
+   "id": "DEMO-05",
+   "date": "2026-11-09",
+   "station": "Station 2",
+   "type": "KYC update",
+   "amount": 42000,
+   "text": "SMS said my bank KYC expired, link http://bill-update.example/pay . I filled card details and OTP."
+  },
+  {
+   "id": "DEMO-06",
+   "date": "2026-11-11",
+   "station": "Station 6",
+   "type": "Fake parcel",
+   "amount": 5000,
+   "text": "Delivery boy asked for OTP on phone from 6000000034 and my card was charged."
+  },
+  {
+   "id": "DEMO-07",
+   "date": "2026-11-13",
+   "station": "Station 3",
+   "type": "Fake customer care",
+   "amount": 37500,
+   "text": "Searched for a refund helpline online. He made me install a screen sharing app. Money went to account: 000450067890 and also UPI rk.traders@demobank."
+  },
+  {
+   "id": "DEMO-08",
+   "date": "2026-11-15",
+   "station": "Station 1",
+   "type": "Digital arrest",
+   "amount": 480000,
+   "text": "A man on video call said he was from CBI and my parcel had drugs. He kept me on call for 5 hours and made me send money for 'verification' to account no. 000450012345. He called from 6000000011."
+  },
+  {
+   "id": "DEMO-09",
+   "date": "2026-11-17",
+   "station": "Station 1",
+   "type": "Electricity bill",
+   "amount": 7600,
+   "text": "Message said power will be cut tonight. I called 6000000031 and paid on http://power-help.example/now"
+  },
+  {
+   "id": "DEMO-10",
+   "date": "2026-11-19",
+   "station": "Station 4",
+   "type": "Loan app",
+   "amount": 12000,
+   "text": "Loan app people are threatening to send my photos. They call from +91-6000000012 and want money in khata number 000450067890."
+  },
+  {
+   "id": "DEMO-11",
+   "date": "2026-11-21",
+   "station": "Station 3",
+   "type": "SIM swap",
+   "amount": 88000,
+   "text": "Phone lost network and then money was gone. No message or call before this."
+  },
+  {
+   "id": "DEMO-12",
+   "date": "2026-11-23",
+   "station": "Station 6",
+   "type": "Rental",
+   "amount": 35000,
+   "text": "Paid advance for a flat that does not exist. UPI flat.owner@demobank."
+  },
+  {
+   "id": "DEMO-13",
+   "date": "2026-11-25",
+   "station": "Station 1",
+   "type": "Matrimonial",
+   "amount": 275000,
+   "text": "Met on a marriage site. He said customs is holding his gift. Paid to a/c 000770044444."
+  },
+  {
+   "id": "DEMO-14",
+   "date": "2026-11-27",
+   "station": "Station 3",
+   "type": "KYC update",
+   "amount": 25000,
+   "text": "SMS said my bank KYC expired, link http://kyc-form.example/a . I filled card details and OTP."
+  },
+  {
+   "id": "DEMO-15",
+   "date": "2026-11-29",
+   "station": "Station 2",
+   "type": "Credit card",
+   "amount": 19900,
+   "text": "Call about reward points expiring. Gave OTP. Txn ID 126320000202."
+  },
+  {
+   "id": "DEMO-16",
+   "date": "2026-12-01",
+   "station": "Station 4",
+   "type": "Travel booking",
+   "amount": 52000,
+   "text": "Fake hotel website http://hill-stay.example/book took full payment."
+  },
+  {
+   "id": "DEMO-17",
+   "date": "2026-12-03",
+   "station": "Station 4",
+   "type": "Family emergency",
+   "amount": 45000,
+   "text": "Caller said my son had an accident and hospital needs money. Number 6000000032."
+  },
+  {
+   "id": "DEMO-18",
+   "date": "2026-12-05",
+   "station": "Station 6",
+   "type": "Electricity bill",
+   "amount": 18500,
+   "text": "Message said power will be cut tonight. I called 6 0 0 0 0 0 0 0 1 2 and he told me to open http://bill-update.example/pay and money went from my account."
+  },
+  {
+   "id": "DEMO-19",
+   "date": "2026-12-07",
+   "station": "Station 6",
+   "type": "Job / task",
+   "amount": 16000,
+   "text": "Work from home job, like videos and earn. Paid to quick.task@demobank."
+  },
+  {
+   "id": "DEMO-20",
+   "date": "2026-12-09",
+   "station": "Station 5",
+   "type": "Investment",
+   "amount": 120000,
+   "text": "Crypto group admin asked me to deposit to account number 000770033333."
+  },
+  {
+   "id": "DEMO-21",
+   "date": "2026-12-11",
+   "station": "Station 1",
+   "type": "Marketplace / army",
+   "amount": 8000,
+   "text": "Sofa buyer sent a QR code. UPI was home.buyer@demobank."
+  },
+  {
+   "id": "DEMO-22",
+   "date": "2026-12-13",
+   "station": "Station 5",
+   "type": "Lottery",
+   "amount": 9000,
+   "text": "Call said I won a 25 lakh lottery. Paid processing fee. Number was 6000000021."
+  },
+  {
+   "id": "DEMO-23",
+   "date": "2026-12-15",
+   "station": "Station 4",
+   "type": "Job / task",
+   "amount": 65000,
+   "text": "Telegram job for rating hotels. First they paid me 200, then asked for prepaid tasks on UPI fastpay.help@demobank. Last payment went to account number 000450012345."
+  },
+  {
+   "id": "DEMO-24",
+   "date": "2026-12-17",
+   "station": "Station 2",
+   "type": "Investment",
+   "amount": 540000,
+   "text": "Fake IPO app. Money shown in app but cannot withdraw. Paid to a/c no. 000770022222."
+  },
+  {
+   "id": "DEMO-25",
+   "date": "2026-12-19",
+   "station": "Station 3",
+   "type": "Digital arrest",
+   "amount": 920000,
+   "text": "My father (71) was told he is under digital arrest. Notice came from cell.officer@verify.example. He did RTGS to a/c 0004 5001 2345 IFSC DEMO0000045."
+  },
+  {
+   "id": "DEMO-26",
+   "date": "2026-12-21",
+   "station": "Station 2",
+   "type": "Fake parcel",
+   "amount": 150000,
+   "text": "Courier office said my Aadhaar was used for an illegal parcel. They sent a notice from cell.officer@verify.example and asked for a deposit. Paid by NEFT, UTR DEMO126320000101."
+  },
+  {
+   "id": "DEMO-27",
+   "date": "2026-12-23",
+   "station": "Station 3",
+   "type": "Loan app",
+   "amount": 6000,
+   "text": "Took a small loan, now they ask for double. They email from recovery@fastloan.example."
+  },
+  {
+   "id": "DEMO-28",
+   "date": "2026-12-25",
+   "station": "Station 2",
+   "type": "Lottery",
+   "amount": 14000,
+   "text": "WhatsApp message about lucky draw prize. They wanted GST first. Contact ६०००००००२१."
+  },
+  {
+   "id": "DEMO-29",
+   "date": "2026-12-27",
+   "station": "Station 5",
+   "type": "Job / task",
+   "amount": 28000,
+   "text": "Work from home job, like videos and earn. Paid registration and 'tax' to fastpay.help@demobank. Group is now deleted."
+  },
+  {
+   "id": "DEMO-30",
+   "date": "2026-12-29",
+   "station": "Station 6",
+   "type": "Marketplace / army",
+   "amount": 22000,
+   "text": "Buyer said he is an army officer and will pay by QR. I scanned it and money was deducted to rk.traders@demobank."
+  }
+ ]
+}

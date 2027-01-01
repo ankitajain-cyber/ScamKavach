@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 import urllib.request
@@ -17,12 +18,13 @@ from defusedxml import ElementTree as SafeET
 
 from scamkavach import DATA_DIR, db, offline_model
 from scamkavach.analyzer import analyze_message, is_configured
-from scamkavach.case_linker import compute_sha256, find_linked_cases, key_problem, load_tables, record_case
+from scamkavach.case_linker import compute_sha256, find_linked_cases, key_problem, load_tables, match_rows, record_case
 from scamkavach.chat_analysis import STAGES, analyze_chat
 from scamkavach.examples import EXAMPLES
 from scamkavach.indicators import extract_indicators
 from scamkavach.login_guard import LoginGuard
 from scamkavach.masking import mask_sensitive, text_key
+from scamkavach.network import find_networks, network_dot
 from scamkavach.ocr import extract_text_from_image_bytes
 from scamkavach.report import build_chat_report_html, build_report_html
 from scamkavach.rules import check_rules
@@ -92,7 +94,7 @@ def extract_iocs(text):
     found = extract_indicators(text or "")
     ips = re.findall(r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b", text or "")
     return {"urls": found["Links"], "phones": found["Phone numbers"], "upis": found["UPI IDs"],
-            "emails": found["Emails"], "ips": list(dict.fromkeys(ips))}
+            "emails": found["Emails"], "accounts": found["Bank accounts"], "utrs": found["UTRs"], "ips": list(dict.fromkeys(ips))}
 
 
 def parse_and_analyze_chat(transcript):
@@ -149,6 +151,7 @@ def generate_pdf_dossier(analyzed_str, generated_str, result, final_risk, msg_ha
         Paragraph("<b>Extracted indicators (links defanged)</b>", styles["Heading2"]),
         Paragraph(f"<b>Links:</b> {joined(iocs['urls'])}<br/><b>Phones:</b> {joined(iocs['phones'])}<br/>"
                   f"<b>UPI IDs:</b> {joined(iocs['upis'])}<br/><b>Emails:</b> {joined(iocs['emails'])}<br/>"
+                  f"<b>Bank accounts:</b> {joined(iocs['accounts'])}<br/><b>UTRs:</b> {joined(iocs['utrs'])}<br/>"
                   f"<b>IP addresses:</b> {joined(iocs['ips'])}", styles["Normal"]),
         Spacer(1, 16),
         Paragraph("<i>This PDF cannot display Hindi (shown as '?'); use the HTML report for English + Hindi. "
@@ -404,7 +407,7 @@ def _clear_chat():
 def chat_mode():
     st.caption("Paste a WhatsApp, Telegram or SMS conversation, or upload a WhatsApp chat export (.txt). "
                "ScamKavach finds each stage of the scam, who is running it, and whether money or an OTP has already gone. "
-               "The chat is analyzed on this server only and is not stored.")
+               "The chat is analyzed on this server only and its text is never stored.")
     up = st.file_uploader("Upload a chat export (.txt)", type=["txt"], key="chat_file")
     if up is not None:
         st.button("Use this file", key="chat_use_file", on_click=_load_chat_file)
@@ -416,7 +419,7 @@ def chat_mode():
         if not raw.strip():
             st.toast("Paste or upload a chat first.")
         else:
-            st.session_state.update(chat_raw=raw[:CHAT_MAX_CHARS], chat_other=None, chat_new=True)
+            st.session_state.update(chat_raw=raw[:CHAT_MAX_CHARS], chat_other=None, chat_case=None, chat_new=True)
     c2.button("Clear chat", width="stretch", key="chat_clear", on_click=_clear_chat)
 
     raw_done = st.session_state.get("chat_raw")
@@ -432,7 +435,7 @@ def chat_mode():
         pick = st.selectbox("Who is the other person (the possible scammer)?", names,
                             index=names.index(res["suspect"]) if res["suspect"] in names else 0, key="chat_pick")
         if pick != res["suspect"]:
-            st.session_state["chat_other"] = pick
+            st.session_state.update(chat_other=pick, chat_case=None, chat_new=True)
             st.rerun()
 
     risk = res["risk"]
@@ -460,20 +463,14 @@ def chat_mode():
         facts.append(f"first to last scam stage in {res['escalation_minutes']} minutes")
     st.caption(" · ".join(facts))
 
+    suspect_text = "\n".join(m.text for m in res["messages"] if res["single_voice"] or m.sender == res["suspect"])
+    stages = [STAGES[s][0] for s in res["stages_reached"]]
     if st.session_state.pop("chat_new", False):
-        suspect_text = "\n".join(m.text for m in res["messages"] if res["single_voice"] or m.sender == res["suspect"])
-        level = "High" if risk >= 70 else "Medium" if risk >= 40 else "Low"
-        try:
-            case = record_case(raw_text=suspect_text, indicators=res["iocs"],
-                               scam_type=f"Chat, stage {res['furthest_stage']} of 5", risk_level=level,
-                               text_sha256=generate_hash(raw_done), source_type="chat",
-                               rules=res["rule_names"], stages=[STAGES[s][0] for s in res["stages_reached"]])
-            st.session_state["chat_case"] = case
-            st.session_state["chat_linked"] = find_linked_cases(res["iocs"], stages=[STAGES[s][0] for s in res["stages_reached"]],
-                                                                raw_text=suspect_text, exclude_case_id=case["case_id"])
-        except Exception as exc:
-            logger.error("Case not saved: %s", exc)
-            st.session_state["chat_case"], st.session_state["chat_linked"] = None, []
+        st.session_state["chat_linked"] = search_cases(res["iocs"], stages, suspect_text)
+    save_panel("chat_case", st.session_state["chat_linked"], dict(
+        raw_text=suspect_text, indicators=res["iocs"], scam_type=f"Chat, stage {res['furthest_stage']} of 5",
+        risk_level="High" if risk >= 70 else "Medium" if risk >= 40 else "Low",
+        text_sha256=generate_hash(raw_done), source_type="chat", rules=res["rule_names"], stages=stages))
 
     tl, ev, rp = st.tabs(["Timeline", "Evidence and links", "Report"])
     with tl:
@@ -486,27 +483,23 @@ def chat_mode():
     with ev:
         i = res["iocs"]
         rows = [("Link", defang(u)) for u in i["Links"]] + [("Phone", p) for p in i["Phone numbers"]] + \
-               [("UPI ID", u) for u in i["UPI IDs"]] + [("Email", e) for e in i["Emails"]]
-        st.markdown("##### Indicators sent by the other person")
-        st.code("\n".join(f"{k:<8}{v}" for k, v in rows) if rows else "None found", language="text", wrap_lines=True)
+               [("UPI ID", u) for u in i["UPI IDs"]] + [("Email", e) for e in i["Emails"]] + \
+               [("Account", a) for a in i["Bank accounts"]] + [("UTR", u) for u in i["UTRs"]]
+        st.markdown("##### Indicators found (from the other person, plus payment references)")
+        st.code("\n".join(f"{k:<9}{v}" for k, v in rows) if rows else "None found", language="text", wrap_lines=True)
         st.markdown("##### Stage evidence")
         for num in res["stages_reached"]:
             m = res["first_seen"][num]
             st.markdown(f"- **{STAGES[num][0]}**: “{md(m.stage_evidence.get(num, ''))}” — {md(STAGES[num][1])}")
-        case = st.session_state.get("chat_case")
         st.markdown("##### Linked earlier cases")
-        if case:
-            st.caption(f"Saved as case {case['case_id']} (chat). Only fingerprints of indicators are stored, never the chat.")
-        else:
-            st.caption(not_saved_note())
-        linked = st.session_state.get("chat_linked") or []
-        for item in linked[:10]:
+        linked = st.session_state["chat_linked"]
+        for item in (linked or [])[:10]:
             bits = (["shares " + ", ".join(item["matched_indicators"])] if item["matched_indicators"] else []) + \
                    (["same message template"] if item["matched_script"] else []) + \
                    (["same scam stages"] if item["shared_stages"] else [])
             st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
-        if case and not linked:
-            st.caption("No earlier case shares these indicators or this script.")
+        if not linked:
+            st.caption(NO_LINKS if linked == [] else search_failed_note())
         st.code(f"SHA-256 of the chat text: {generate_hash(raw_done)}", language="text", wrap_lines=True)
     with rp:
         st.download_button("Download chat report (HTML)", data=build_chat_report_html(raw_done, res, STAGES),
@@ -523,12 +516,92 @@ def login_guard():
     return LoginGuard()
 
 
-def not_saved_note():
-    """Tell the user why a check was not saved or linked."""
+NO_LINKS = "No saved case shares these links, numbers, accounts, UPI IDs or message template."
+
+
+def search_failed_note():
     if key_problem():
         return ("Case saving and linking are switched off because this server has no private case key. "
                 "The check itself is not affected.")
-    return "This check could not be saved to the case database, so linking was skipped."
+    return "The case database could not be reached, so earlier cases were not searched."
+
+
+def search_cases(indicators, stages, text):
+    """Earlier saved cases that match, or None when the search could not run. Saves nothing."""
+    try:
+        return find_linked_cases(indicators, stages=stages, raw_text=text)
+    except Exception as exc:
+        logger.error("Case search failed: %s", exc)
+        return None
+
+
+def save_panel(slot, linked, details):
+    """Cases are saved only when someone presses the button, so casual checks never create links."""
+    case = st.session_state.get(slot)
+    if case is None and not key_problem():
+        if linked:
+            st.info(f"This matches {len(linked)} saved case(s). See the linked cases below.")
+        if st.button("Save as case", key=f"save_{slot}", help="Saves fingerprints of the phone numbers, accounts, UPI IDs, "
+                                                             "links, emails and UTRs so later cases can link to this one."):
+            try:
+                st.session_state[slot] = record_case(**details)
+            except Exception as exc:
+                logger.error("Case not saved: %s", exc)
+                st.error("The case could not be saved. The case database may be unavailable.")
+            else:
+                st.rerun()          # redraw without the button
+    if case:
+        st.success(f"Saved as case {case['case_id']}. Only fingerprints and short previews are stored, never the text.")
+    elif key_problem():
+        st.caption(search_failed_note())
+    else:
+        st.caption("Not saved. Save it only if this is a real complaint you want later cases to link to.")
+
+
+def rupees(amount):
+    """Indian digit grouping: 2085000 -> ₹20,85,000."""
+    head, tail = str(amount)[:-3], str(amount)[-3:]
+    return "₹" + (re.sub(r"(?<=\d)(?=(?:\d\d)+$)", ",", head) + "," if head else "") + tail
+
+
+def show_network(net, labels=None):
+    st.graphviz_chart(network_dot(net, labels), width="stretch")
+    st.dataframe([{"Shared detail": s["type"], "Value": s["preview"], "Cases": len(s["cases"]), "Case IDs": ", ".join(s["cases"])}
+                  for s in net["shared"]], width="stretch", hide_index=True)
+    st.caption("A shared detail is a lead to verify, not proof that the same people are behind every case.")
+
+
+@st.cache_resource
+def demo_data():
+    with open(DATA_DIR / "demo_complaints.json", encoding="utf-8") as f:
+        return json.load(f)["complaints"]
+
+
+def demo_mode():
+    """30 invented complaints run through the same extraction and linking as real ones. Nothing is saved."""
+    cases = demo_data()
+    st.markdown("#### 30 complaints, 6 stations. Which ones are connected?")
+    st.caption("Every complaint here is invented. They are kept apart from the case database.")
+    st.dataframe([{"ID": c["id"], "Date": c["date"], "Station": c["station"], "Type": c["type"], "Lost (₹)": c["amount"],
+                   "Complaint": c["text"]} for c in cases], width="stretch", hide_index=True, height=320)
+    if st.button("Find connections", type="primary", key="demo_go"):
+        st.session_state["demo_found"] = True
+    if not st.session_state.get("demo_found"):
+        return
+    key = secrets.token_bytes(32)           # a throwaway key: the demo needs no setup
+    networks = find_networks(row for c in cases for row in match_rows(c["id"], c["text"], key))
+    by_id = {c["id"]: c for c in cases}
+    for n, net in enumerate(networks, 1):
+        members = [by_id[i] for i in net["cases"]]
+        st.markdown(f"##### Network {n}: {len(members)} connected complaints")
+        a, b, c = st.columns(3)
+        a.metric("Money lost", rupees(sum(m["amount"] for m in members)))
+        b.metric("Stations", len({m["station"] for m in members}))
+        c.metric("Types of scam", len({m["type"] for m in members}))
+        show_network(net, {m["id"]: f"{m['id']}\n{m['type']}" for m in members})
+    alone = len(cases) - sum(len(x["cases"]) for x in networks)
+    st.caption(f"{alone} complaints share no detail with any other. Some use almost the same wording as a network case, "
+               "but wording alone is not counted, because scammers copy each other's scripts.")
 
 
 # ---------------------------------------------------------------- session
@@ -566,8 +639,8 @@ with st.sidebar:
         "No key or internet is needed for that.\n\n"
         "**Privacy.** Phone, Aadhaar, card, account and PAN numbers, OTPs and passwords are masked before the text goes "
         "to Google's Gemini API. Masking can miss things, so avoid pasting personal data. Your message text is not "
-        "stored. For case linking, only one-way keyed fingerprints of links, numbers and UPI IDs are kept, never the "
-        "values or the message.\n\n"
+        "stored. Nothing is saved unless you press Save as case. Then only keyed fingerprints and short previews "
+        "of links, phone numbers, accounts, UPI IDs, emails and UTRs are kept, never the full values or the message.\n\n"
         "**Limits.** Results can be wrong, especially for short or unusual messages and untested languages. "
         "This is not legal advice."
     )
@@ -608,10 +681,12 @@ with col_news:
     news_panel()
 
 with col_main:
-    mode = st.segmented_control("What do you want to check?", ["One message", "A whole chat"],
+    mode = st.segmented_control("What do you want to check?", ["One message", "A whole chat", "Demo: find the network"],
                                 default="One message", key="mode")
     if mode == "A whole chat":
         chat_mode()
+    elif mode == "Demo: find the network":
+        demo_mode()
     else:
         st.selectbox("Try an example (all fictional)", ["Choose an example"] + list(EXAMPLES.keys()),
                      key="example_choice", on_change=load_example)
@@ -647,7 +722,7 @@ with col_main:
                 st.session_state["analyzed_payload"] = raw_message
                 st.session_state["analyzed_at"] = datetime.now(timezone.utc)
                 if "error" not in output:
-                    # record the case ONCE per check, then look for earlier linked cases
+                    # look for earlier linked cases; saving needs a separate click
                     payload = raw_message
                     rules, _, _, final = score(output, payload)
                     level = "High" if final >= 70 else "Medium" if final >= 40 else "Low"
@@ -656,17 +731,12 @@ with col_main:
                     ocr_text = st.session_state["ocr_text"]
                     from_shot = bool(ocr_text) and ocr_text in payload
                     source = ("screenshot" if payload.strip() == ocr_text.strip() else "screenshot + typed text") if from_shot else "text"
-                    try:
-                        case = record_case(raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")),
-                                           risk_level=level, text_sha256=generate_hash(payload),
-                                           image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
-                                           source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
-                        st.session_state["case"] = {**case, "source": source,
-                                                    "image_sha256": st.session_state["ocr_image_sha256"] if from_shot else ""}
-                        st.session_state["linked"] = find_linked_cases(ioc, stages=stages, raw_text=payload, exclude_case_id=case["case_id"])
-                    except Exception as exc:          # the check itself must still work if the database is down
-                        logger.error("Case not saved: %s", exc)
-                        st.session_state["case"], st.session_state["linked"] = None, []
+                    st.session_state["case"] = None
+                    st.session_state["case_details"] = dict(
+                        raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")), risk_level=level,
+                        text_sha256=generate_hash(payload), image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
+                        source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
+                    st.session_state["linked"] = search_cases(ioc, stages, payload)
                     st.session_state["audit_log"].insert(0, {
                         "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
                         "verdict": str(output.get("label", "Unknown")),
@@ -693,6 +763,8 @@ with col_main:
             if fallback:
                 st.caption("Checked without Gemini, using ScamKavach's built-in offline model and rules. "
                            "It is usually less nuanced than the AI, so treat borderline results with care.")
+
+            save_panel("case", st.session_state["linked"], st.session_state["case_details"])
 
             t1, t2, t3 = st.tabs(["Verdict", "How it was scored", "What to do"])
 
@@ -739,16 +811,12 @@ with col_main:
                 st.markdown("##### Indicators found (links defanged so they can't be clicked)")
                 iocs = extract_iocs(payload)
                 rows = [("Link", defang(u)) for u in iocs["urls"]] + [("Phone", p) for p in iocs["phones"]] + \
-                       [("UPI ID", u) for u in iocs["upis"]] + [("Email", e) for e in iocs["emails"]] + [("IP address", i) for i in iocs["ips"]]
+                       [("UPI ID", u) for u in iocs["upis"]] + [("Email", e) for e in iocs["emails"]] + [("IP address", i) for i in iocs["ips"]] + \
+                       [("Account", a) for a in iocs["accounts"]] + [("UTR", u) for u in iocs["utrs"]]
                 st.code("\n".join(f"{k:<11}{v}" for k, v in rows) if rows else "None found", language="text", wrap_lines=True)
 
                 st.markdown("##### Linked earlier cases")
-                case = st.session_state.get("case")
-                if case:
-                    st.caption(f"Saved as case {case['case_id']} ({case['source']}). Only fingerprints of indicators are stored.")
-                else:
-                    st.caption(not_saved_note())
-                linked = st.session_state.get("linked") or []
+                linked = st.session_state["linked"]
                 if linked:
                     for item in linked[:10]:
                         bits = []
@@ -759,12 +827,13 @@ with col_main:
                         if item["shared_stages"]:
                             bits.append("same scam stages")
                         st.markdown(f"- **{md(item['case_id'])}** ({md(item['risk_level'])} risk, {md(item['source_type'])}): {md('; '.join(bits))}")
-                elif case:
-                    st.caption("No earlier case shares these links, numbers, UPI IDs or message template.")
+                else:
+                    st.caption(NO_LINKS if linked == [] else search_failed_note())
 
                 st.markdown("##### Integrity hash")
                 msg_hash = generate_hash(payload)
-                st.code(f"SHA-256 of the text:  {msg_hash}" + (f"\nSHA-256 of the image: {case['image_sha256']}" if case and case.get("image_sha256") else ""), language="text", wrap_lines=True)
+                image_hash = st.session_state["case_details"]["image_sha256"]
+                st.code(f"SHA-256 of the text:  {msg_hash}" + (f"\nSHA-256 of the image: {image_hash}" if image_hash else ""), language="text", wrap_lines=True)
                 st.caption("Lets anyone check that this exact text was analyzed. It does not prove who sent the message, and it does not stop someone editing a downloaded report.")
 
             with t3:
@@ -820,6 +889,15 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
                        "Risk": c["risk_level"], "Template": c["script_hash"]} for c in cases], width="stretch", hide_index=True)
         st.dataframe([{"Case ID": i["case_id"], "Type": i["indicator_type"], "Preview": i["indicator_preview"]} for i in inds],
                      width="stretch", hide_index=True)
+        networks = find_networks((i["case_id"], i["indicator_type"], i["indicator_value"], i["indicator_preview"]) for i in inds)
+        st.markdown("##### Connected cases")
+        if networks:
+            pick = st.selectbox("Network", range(len(networks)), key="net_pick",
+                                format_func=lambda n: f"Network {n + 1}: {len(networks[n]['cases'])} cases")
+            show_network(networks[pick])
+        else:
+            st.caption("No saved cases share a detail yet.")
+        st.caption("Cases saved under an older key appear in separate networks from newer ones.")
         st.caption("Indicator values are stored only as keyed fingerprints; previews are redacted and links are defanged.")
 
 st.divider()

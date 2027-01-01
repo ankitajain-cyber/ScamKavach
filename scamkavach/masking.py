@@ -6,25 +6,31 @@ so the UI still tells users not to paste personal data.
 import hashlib
 import re
 
+from .indicators import ACCOUNT_RE, PHONE_RE, UTR_RE
+
 _EN = r"\b(?:otp|one[\s-]*time[\s-]*password|passcode|verification\s+code|code|pin)\b"
 _HI = r"(?:ओटीपी|पिन|कोड)"  # Devanagari: \b does not work around vowel signs
 _KEYWORDS = rf"(?:{_EN}|{_HI})"
 
 # OTP/PIN: a 4-8 digit number with a keyword before OR after it, in English or Hindi.
-_OTP_AFTER = re.compile(rf"(?i)({_KEYWORDS}[^\d\n]{{0,30}})(\d{{4,8}})(?!\d)")
+_OTP_AFTER = re.compile(rf"(?i)({_KEYWORDS}[^\d\n]{{0,30}})(\d{{4,8}}|\d(?:[ -]\d){{3,7}})(?!\d)")
 _OTP_BEFORE = re.compile(rf"(?i)(?<!\d)(\d{{4,8}})(?!\d)(?=[^\d\n]{{0,30}}{_KEYWORDS})")
 _CVV = re.compile(r"(?i)(\bcvv\b[^\d\n]{0,15})(\d{3,4})(?!\d)")
 _PASSWORD = re.compile(r"(?i)(\b(?:password|passwd|pwd|पासवर्ड)\b\s*[:=\-]?\s*)(\S+)")
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 _AADHAAR = re.compile(r"(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)")
 _ACCOUNT = re.compile(r"(?i)(\b(?:a/?c|acct|account)(?:\s*(?:no|number))?\.?\s*[:#-]?\s*)(\d{9,18})(?!\d)")
-_PHONE = re.compile(r"(?<!\d)(?:\+?91[ -]?|0)?[6-9]\d{4}[ -]?\d{5}(?!\d)")
 _PAN = re.compile(r"(?i)\b[a-z]{5}\d{4}[a-z]\b")
 
 
 def text_key(text):
     """Cache key: SHA-256 of the stripped text."""
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def _mask_account(m):
+    part = "before" if m["before"] else "ifsc"
+    return m[0][:m.start(part) - m.start()] + "[ACCOUNT_NUMBER]" + m[0][m.end(part) - m.start():]
 
 
 def mask_sensitive(text):
@@ -43,9 +49,11 @@ def mask_sensitive(text):
     sub(_CVV, lambda m: m.group(1) + "[CVV]", "CVV codes")
     sub(_OTP_AFTER, lambda m: m.group(1) + "[OTP]", "OTP / PIN codes")
     sub(_OTP_BEFORE, "[OTP]", "OTP / PIN codes")
+    sub(UTR_RE, lambda m: m.group(0)[:m.start("utr") - m.start()] + "[UTR]", "Transaction references")
+    sub(ACCOUNT_RE, _mask_account, "Account numbers")
     sub(_ACCOUNT, lambda m: m.group(1) + "[ACCOUNT_NUMBER]", "Account numbers")
     sub(_CARD, "[CARD_NUMBER]", "Card-like numbers")
     sub(_AADHAAR, "[AADHAAR]", "Aadhaar-like numbers")
-    sub(_PHONE, "[PHONE]", "Phone numbers")
+    sub(PHONE_RE, "[PHONE]", "Phone numbers")
     sub(_PAN, "[PAN]", "PAN numbers")
     return out, counts

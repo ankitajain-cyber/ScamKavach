@@ -51,12 +51,55 @@ def test_check_works_but_is_not_saved_without_a_key(app):
     assert "Saved as case" not in text
 
 
-def test_second_check_links_to_the_first(app, monkeypatch):
+def saved_cases(tmp_path):
+    return case_linker.load_tables(tmp_path / "cases.db")[0]
+
+
+def test_case_is_saved_only_on_click_and_then_links(app, monkeypatch, tmp_path):
     monkeypatch.setenv("CASE_LINK_KEY", "k" * 32)
-    assert "No earlier case shares" in check(app.run())
-    text = check(app)
-    assert "Saved as case" in text
+    assert "No saved case shares" in check(app.run())
+    check(app)
+    assert saved_cases(tmp_path) == []
+
+    button(app, "Save as case").click()
+    app.run()
+    assert not app.exception
+    assert "Saved as case" in app.success[0].value
+    assert not any(b.label == "Save as case" for b in app.button)
+    app.run()                                   # a rerun must not save it again
+    assert len(saved_cases(tmp_path)) == 1
+
+    check(app)
     assert any("shares" in m.value and "98XXXXXX10" in m.value for m in app.markdown)
+    assert len(saved_cases(tmp_path)) == 1
+
+
+def test_chat_is_saved_only_on_click(app, monkeypatch, tmp_path):
+    monkeypatch.setenv("CASE_LINK_KEY", "k" * 32)
+    app.run()
+    app.session_state["mode"] = "A whole chat"
+    app.run()
+    app.text_area(key="chat_in").set_value("Officer: You will be arrested. Transfer money to account no. 000450012345\nMe: paid, UTR 126320000202")
+    app.button(key="chat_go").click()
+    app.run()
+    assert not app.exception
+    assert saved_cases(tmp_path) == []
+    app.button(key="save_chat_case").click()
+    app.run()
+    assert not app.exception
+    assert len(saved_cases(tmp_path)) == 1
+
+
+def test_demo_finds_the_network_without_any_setup(app, tmp_path):
+    app.run()
+    app.session_state["mode"] = "Demo: find the network"
+    app.run()
+    app.button(key="demo_go").click()
+    app.run()
+    assert not app.exception
+    assert any("11 connected complaints" in m.value for m in app.markdown)
+    assert app.metric[0].value == "₹20,85,000"
+    assert not (tmp_path / "cases.db").exists()
 
 
 def test_sign_in_lock_holds_in_a_new_browser_session(app):
