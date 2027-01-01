@@ -17,13 +17,13 @@ Privacy design
 import hashlib
 import hmac
 import json
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import db
+from .indicators import extract_indicators
 
 DEFAULT_DB_PATH = db.SQLITE_PATH   # used only when DATABASE_URL is not set
 MIN_KEY_LENGTH = 32
@@ -79,6 +79,8 @@ def normalize_indicator(indicator_type: str, value: str) -> str:
         if len(digits) == 11 and digits.startswith("0"):
             digits = digits[1:]
         val = digits or val.lower()
+    elif indicator_type == "Bank accounts":
+        val = "".join(ch for ch in val if ch.isdigit())
     else:
         val = val.lower()
     return val
@@ -100,6 +102,8 @@ def redact(indicator_type: str, value: str) -> str:
     if indicator_type == "Links":
         host = re.sub(r"^(?:https?://)?(?:www\.)?", "", v).split("/")[0]
         return host.replace(".", "[.]")  # defanged, never clickable
+    if indicator_type in ("Bank accounts", "UTRs") and len(v) > 4:
+        return "X" * (len(v) - 4) + v[-4:].upper()
     return v[:3] + "***"
 
 
@@ -233,6 +237,11 @@ def record_case(
     return {"case_id": final_id, "stored_indicator_count": len(pairs)}
 
 
+def match_rows(case_id: str, text: str, key: bytes) -> List[tuple]:
+    """(case_id, type, digest, preview) rows for one text, for network.find_networks."""
+    return [(case_id, *row) for row in _flatten_indicators(extract_indicators(text), key)]
+
+
 def load_tables(db_path: Path = DEFAULT_DB_PATH, limit: int = 2000):
     """Most recent cases and their redacted indicators, for the investigator view."""
     if db.engine() == "sqlite" and not Path(db_path).exists():
@@ -246,6 +255,6 @@ def load_tables(db_path: Path = DEFAULT_DB_PATH, limit: int = 2000):
         for k in range(0, len(ids), 500):
             chunk = ids[k:k + 500]
             inds += conn.query(
-                f"SELECT case_id, indicator_type, indicator_preview FROM indicators WHERE case_id IN ({','.join('?' * len(chunk))}) ORDER BY id DESC",
+                f"SELECT case_id, indicator_type, indicator_value, indicator_preview FROM indicators WHERE case_id IN ({','.join('?' * len(chunk))}) ORDER BY id DESC",
                 tuple(chunk))
     return cases, inds

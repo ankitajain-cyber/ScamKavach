@@ -191,6 +191,10 @@ def analyze_chat(raw: str, other_party: Optional[str] = None) -> dict:
 
     joined = "\n".join(m.text for m in suspect_msgs)
     iocs = extract_indicators(joined)
+    # The victim is usually the one who writes the payment reference ("paid, UTR ...").
+    for utr in extract_indicators("\n".join(m.text for m in victim_msgs))["UTRs"]:
+        if utr not in iocs["UTRs"]:
+            iocs["UTRs"].append(utr)
     # A saved contact shows a name, an unsaved one shows the number: that number is the strongest link.
     if suspect and not single_voice:
         for num in extract_indicators(suspect)["Phone numbers"]:

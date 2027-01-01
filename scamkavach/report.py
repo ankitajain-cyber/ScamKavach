@@ -130,7 +130,7 @@ def build_chat_report_html(raw_chat, res, stages, generated_at=None):
 <tr><td><b>Risk</b></td><td>{res['risk']}/100; furthest stage {res['furthest_stage']} of 5</td></tr></table>
 <h2>1. Scam stages</h2><table class="t"><tr><td><b>Stage</b></td><td><b>First seen</b></td><td><b>Evidence</b></td></tr>{stage_rows}</table>
 <h2>2. Has the person already complied?</h2><ul>{comp}</ul>
-<h2>3. Indicators sent by the other person</h2>{inds}
+<h2>3. Indicators found (from the other person, plus payment references)</h2>{inds}
 <h2>4. Full conversation</h2><table class="t small">{msgs}</table>
 <p><b>SHA-256 of the chat text:</b> <span class="hash">{sha}</span></p>
 <p class="small">The hash covers the exact chat text analyzed. It does not prove who sent the messages; keep the original chat and phone.</p>
