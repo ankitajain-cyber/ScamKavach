@@ -11,7 +11,7 @@ ScamKavach checks a suspicious SMS, email or chat, explains the warning signs in
 - **Screenshot reading (OCR)** for Hindi and English.
 - **Chat analysis:** keyword-based detection of scam stages (trust, panic, isolation, payment) in a pasted chat.
 - **Case linking:** finds saved cases with the same indicators or message template. Cases are saved only when someone presses **Save as case**.
-- **Networks:** groups saved cases that are connected through shared details, even when two cases have nothing in common directly. Try **Demo: find the network** in the app: 30 invented complaints from `data/demo_complaints.json`, no setup needed. Investigators can mark an innocent shared detail, such as a courier's number, as not suspicious so that it stops joining cases.
+- **Networks:** groups saved cases that are connected through shared details, even when two cases have nothing in common directly. Try **Demo: find the network** in the app: 30 invented complaints from `data/demo_complaints.json`, no setup needed. Investigators can mark an innocent shared detail, such as a courier's number, as not suspicious so that it stops joining cases. Networks cover every saved case, and the app warns when cases may be the same complaint saved twice (same UTR, message or screenshot).
 
 ### Works without the Gemini API
 ScamKavach does not depend on one AI service. Each check tries, in order:

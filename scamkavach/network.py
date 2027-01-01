@@ -47,6 +47,41 @@ def find_networks(rows: Iterable[Tuple[str, str, str, str]]) -> List[dict]:
     return sorted(groups.values(), key=lambda g: (-len(g["cases"]), g["cases"]))
 
 
+SAME_UTR = "same payment reference (UTR)"
+SAME_MESSAGE = "same message or screenshot"
+MAX_DRAWN = 40          # more boxes than this cannot be read
+
+
+def possible_repeats(network: dict, evidence: Dict[str, List[str]]) -> Tuple[List[dict], int]:
+    """Cases that may be one complaint saved more than once, and the case count if each is counted once.
+
+    evidence: case_id -> hashes of its message and screenshot. Returns ([{"why", "cases"}], count).
+    Only a hint: scammers also send one message to many people.
+    """
+    groups = [{"why": SAME_UTR, "cases": s["cases"]} for s in network["shared"] if s["type"] == "UTRs"]
+    by_hash = defaultdict(set)
+    for case_id in network["cases"]:
+        for h in evidence.get(case_id, []):
+            by_hash[h].add(case_id)
+    for cases in sorted({tuple(sorted(c)) for c in by_hash.values() if len(c) > 1}):
+        groups.append({"why": SAME_MESSAGE, "cases": list(cases)})
+    joined = find_networks((c, "repeat", str(n), "") for n, g in enumerate(groups) for c in g["cases"])
+    return groups, len(network["cases"]) - sum(len(j["cases"]) - 1 for j in joined)
+
+
+def part_to_draw(network: dict, limit: int = MAX_DRAWN) -> dict:
+    """The network, or its best connected cases when there are too many to draw."""
+    if len(network["cases"]) <= limit:
+        return network
+    links = defaultdict(int)
+    for s in network["shared"]:
+        for c in s["cases"]:
+            links[c] += 1
+    keep = set(sorted(network["cases"], key=lambda c: (-links[c], c))[:limit])
+    shared = [{**s, "cases": [c for c in s["cases"] if c in keep]} for s in network["shared"]]
+    return {"cases": sorted(keep), "shared": [s for s in shared if s["cases"]]}
+
+
 _ONE = {"Links": "Link", "Phone numbers": "Phone", "UPI IDs": "UPI ID", "Emails": "Email",
         "Bank accounts": "Account", "UTRs": "UTR"}
 

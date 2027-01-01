@@ -20,10 +20,11 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from . import db
 from .indicators import extract_indicators
+from .network import SAME_MESSAGE, SAME_UTR
 
 DEFAULT_DB_PATH = db.SQLITE_PATH   # used only when DATABASE_URL is not set
 MIN_KEY_LENGTH = 32
@@ -179,9 +180,15 @@ def find_linked_cases(
     raw_text: str = "",
     exclude_case_id: str = "",
     db_path: Path = DEFAULT_DB_PATH,
+    evidence: Iterable[str] = (),
 ) -> List[Dict[str, Any]]:
-    """Earlier cases sharing an indicator, the same script fingerprint, or two or more scam stages."""
+    """Earlier cases sharing an indicator, the same script fingerprint, or two or more scam stages.
+
+    evidence: SHA-256 hashes of this message and its screenshot. An earlier case with the same one, or with
+    the same UTR, may be the same complaint saved twice; its "repeat" list says why.
+    """
     keys = _search_keys()
+    hashes = {h for h in evidence if h}
     target_stages = {s.strip() for s in (stages or []) if s and s.strip()}
     script_hash = compute_script_fingerprint(raw_text) if (raw_text or "").strip() else ""
     matches: Dict[str, Dict[str, Any]] = {}
@@ -198,6 +205,7 @@ def find_linked_cases(
                 "matched_indicators": [],
                 "shared_stages": [],
                 "matched_script": False,
+                "repeat": [],
             }
         return matches[cid]
 
@@ -214,8 +222,10 @@ def find_linked_cases(
                 label = f"{ind_type}: {preview}"
                 if label not in e["matched_indicators"]:
                     e["matched_indicators"].append(label)
+                if ind_type == "UTRs" and SAME_UTR not in e["repeat"]:
+                    e["repeat"].append(SAME_UTR)
 
-        if target_stages or script_hash:
+        if target_stages or script_hash or hashes:
             for r in conn.query(
                 "SELECT case_id, created_at, risk_level, script_hash, metadata_json FROM cases WHERE case_id != ?",
                 (exclude_case_id,),
@@ -223,11 +233,14 @@ def find_linked_cases(
                 meta = json.loads(r["metadata_json"] or "{}")
                 shared = sorted(target_stages & set(meta.get("stages") or []))
                 script_hit = bool(script_hash and r["script_hash"] == script_hash)
+                same_evidence = bool(hashes & {meta.get("text_sha256"), meta.get("image_sha256")})
                 # one shared stage is too common to mean anything; require two
-                if script_hit or len(shared) >= 2:
+                if script_hit or same_evidence or len(shared) >= 2:
                     e = entry(r)
                     e["shared_stages"] = shared
                     e["matched_script"] = script_hit
+                    if same_evidence:
+                        e["repeat"].append(SAME_MESSAGE)
 
     results = list(matches.values())
     results.sort(key=lambda x: (-(len(x["matched_indicators"]) * 3 + x["matched_script"] * 2 + len(x["shared_stages"])), x["case_id"]))
@@ -300,9 +313,53 @@ def match_rows(case_id: str, text: str, key: bytes) -> List[tuple]:
     return [(case_id, *row) for row in _flatten_indicators(extract_indicators(text), key)]
 
 
+def _no_database(db_path) -> bool:
+    return db.engine() == "sqlite" and not Path(db_path).exists()
+
+
+def count_cases(db_path: Path = DEFAULT_DB_PATH) -> Dict[str, int]:
+    """Totals over every saved case."""
+    if _no_database(db_path):
+        return {"cases": 0, "templates": 0, "indicators": 0}
+    with db.connect(db_path) as conn:
+        return conn.query("SELECT COUNT(*) AS cases, COUNT(DISTINCT script_hash) AS templates, "
+                          "(SELECT COUNT(*) FROM indicators) AS indicators FROM cases")[0]
+
+
+def load_shared(db_path: Path = DEFAULT_DB_PATH) -> List[tuple]:
+    """(case_id, type, digest, preview) for every detail that two or more cases share, for network.find_networks.
+
+    Covers all saved cases, however old. Leaves out details marked as not suspicious.
+    """
+    if _no_database(db_path):
+        return []
+    with db.connect(db_path) as conn:
+        return [(r["case_id"], r["indicator_type"], r["indicator_value"], r["indicator_preview"]) for r in conn.query(
+            """SELECT i.case_id, i.indicator_type, i.indicator_value, i.indicator_preview
+               FROM indicators i JOIN (
+                   SELECT indicator_type, indicator_value FROM indicators
+                   GROUP BY indicator_type, indicator_value HAVING COUNT(DISTINCT case_id) > 1) s
+               ON s.indicator_type = i.indicator_type AND s.indicator_value = i.indicator_value
+               WHERE NOT EXISTS (SELECT 1 FROM ignored_details x
+                                 WHERE x.indicator_type = i.indicator_type AND x.indicator_value = i.indicator_value)
+               ORDER BY i.id""")]
+
+
+def load_evidence(case_ids: List[str], db_path: Path = DEFAULT_DB_PATH) -> Dict[str, List[str]]:
+    """case_id -> SHA-256 hashes of its message and screenshot."""
+    found = {}
+    with db.connect(db_path) as conn:
+        for k in range(0, len(case_ids), 500):
+            chunk = case_ids[k:k + 500]
+            for r in conn.query(f"SELECT case_id, metadata_json FROM cases WHERE case_id IN ({','.join('?' * len(chunk))})", tuple(chunk)):
+                meta = json.loads(r["metadata_json"] or "{}")
+                found[r["case_id"]] = [h for h in (meta.get("text_sha256"), meta.get("image_sha256")) if h]
+    return found
+
+
 def load_tables(db_path: Path = DEFAULT_DB_PATH, limit: int = 2000):
     """Most recent cases and their redacted indicators, for the investigator view."""
-    if db.engine() == "sqlite" and not Path(db_path).exists():
+    if _no_database(db_path):
         return [], []
     with db.connect(db_path) as conn:
         cases = conn.query(

@@ -21,7 +21,9 @@ def app(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ADMIN_PASSWORD", "right-password")
     monkeypatch.setattr(case_linker.db.connect.__wrapped__, "__defaults__", (tmp_path / "cases.db",))
-    for fn in (case_linker.record_case, case_linker.find_linked_cases, case_linker.load_tables):
+    for fn in (case_linker.record_case, case_linker.find_linked_cases, case_linker.load_tables, case_linker.load_ignored,
+               case_linker.load_shared, case_linker.load_evidence, case_linker.count_cases,
+               case_linker.ignore_detail, case_linker.restore_detail):
         monkeypatch.setattr(fn, "__defaults__", tuple(
             tmp_path / "cases.db" if d == case_linker.DEFAULT_DB_PATH else d for d in fn.__defaults__))
     st.cache_resource.clear()
@@ -141,8 +143,6 @@ def test_investigator_marks_a_detail_as_not_suspicious_and_undoes_it(app, monkey
     for _ in range(2):
         case_linker.record_case(indicators={"Phone numbers": ["6999999999"], "UPI IDs": ["a.b@demobank"]},
                                 db_path=tmp_path / "cases.db")
-    for fn in (case_linker.load_ignored, case_linker.ignore_detail, case_linker.restore_detail):
-        monkeypatch.setattr(fn, "__defaults__", (tmp_path / "cases.db",))
     app.run()
     app.session_state["is_admin"] = True
     app.run()
@@ -162,3 +162,29 @@ def test_investigator_marks_a_detail_as_not_suspicious_and_undoes_it(app, monkey
     app.run()
     assert not app.exception
     assert app.button(key="ignore_go")
+
+
+def test_warns_before_saving_the_same_message_twice(app, monkeypatch):
+    monkeypatch.setenv("CASE_LINK_KEY", "k" * 32)
+    check(app.run())
+    assert not any("may already be saved" in w.value for w in app.warning)
+    button(app, "Save as case").click()
+    app.run()
+    check(app)
+    assert any("may already be saved" in w.value and "same message" in w.value for w in app.warning)
+    assert button(app, "Save as case")          # only a warning: a second victim can still be saved
+
+
+def test_investigator_sees_old_networks_and_possible_repeats(app, monkeypatch):
+    monkeypatch.setenv("CASE_LINK_KEY", "k" * 32)
+    monkeypatch.setattr(case_linker.load_tables, "__defaults__", (case_linker.load_tables.__defaults__[0], 1))
+    for text in ("first words", "first words", "other words"):
+        case_linker.record_case(raw_text=text, indicators={"Phone numbers": ["6000000012"]})
+    case_linker.record_case(raw_text="newest", indicators={"Phone numbers": ["6000000099"]})
+    app.run()
+    app.session_state["is_admin"] = True
+    app.run()
+    assert not app.exception
+    assert next(m for m in app.metric if m.label == "Cases").value == "4"
+    assert "latest 1 cases" in captions(app)
+    assert any("3 cases may be the same complaint" in w.value and "leaves 2" in w.value for w in app.warning)
