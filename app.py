@@ -19,14 +19,14 @@ from defusedxml import ElementTree as SafeET
 from scamkavach import DATA_DIR, db, offline_model
 from scamkavach.ai_pause import AiPause
 from scamkavach.analyzer import analyze_message, is_configured
-from scamkavach.case_linker import (compute_sha256, find_linked_cases, ignore_detail, key_problem, load_ignored, load_tables,
-                                    match_rows, record_case, restore_detail)
+from scamkavach.case_linker import (compute_sha256, count_cases, find_linked_cases, ignore_detail, key_problem, load_evidence,
+                                    load_ignored, load_shared, load_tables, match_rows, record_case, restore_detail)
 from scamkavach.chat_analysis import STAGES, analyze_chat
 from scamkavach.examples import EXAMPLES
 from scamkavach.indicators import extract_indicators
 from scamkavach.login_guard import LoginGuard
 from scamkavach.masking import mask_sensitive, text_key
-from scamkavach.network import find_networks, network_dot
+from scamkavach.network import find_networks, network_dot, part_to_draw, possible_repeats
 from scamkavach.ocr import extract_text_from_image_bytes
 from scamkavach.report import build_chat_report_html, build_report_html
 from scamkavach.rules import check_rules
@@ -482,7 +482,7 @@ def chat_mode():
     suspect_text = "\n".join(m.text for m in res["messages"] if res["single_voice"] or m.sender == res["suspect"])
     stages = [STAGES[s][0] for s in res["stages_reached"]]
     if st.session_state.pop("chat_new", False):
-        st.session_state["chat_linked"] = search_cases(res["iocs"], stages, suspect_text)
+        st.session_state["chat_linked"] = search_cases(res["iocs"], stages, suspect_text, [generate_hash(raw_done)])
     save_panel("chat_case", st.session_state["chat_linked"], dict(
         raw_text=suspect_text, indicators=res["iocs"], scam_type=f"Chat, stage {res['furthest_stage']} of 5",
         risk_level="High" if risk >= 70 else "Medium" if risk >= 40 else "Low",
@@ -542,10 +542,10 @@ def search_failed_note():
     return "The case database could not be reached, so earlier cases were not searched."
 
 
-def search_cases(indicators, stages, text):
+def search_cases(indicators, stages, text, evidence):
     """Earlier saved cases that match, or None when the search could not run. Saves nothing."""
     try:
-        return find_linked_cases(indicators, stages=stages, raw_text=text)
+        return find_linked_cases(indicators, stages=stages, raw_text=text, evidence=evidence)
     except Exception as exc:
         logger.error("Case search failed: %s", exc)
         return None
@@ -557,6 +557,12 @@ def save_panel(slot, linked, details):
     if case is None and not key_problem():
         if linked:
             st.info(f"This matches {len(linked)} saved case(s). See the linked cases below.")
+            repeats = [c for c in linked if c["repeat"]]
+            if repeats:
+                more = f" and {len(repeats) - 3} more" if len(repeats) > 3 else ""
+                st.warning("This may already be saved: " + "; ".join(
+                    f"{md(c['case_id'])} ({' and '.join(c['repeat'])})" for c in repeats[:3]) + more +
+                    ". Check that it is a different complainant before saving. Scammers also send one message to many people.")
         if st.button("Save as case", key=f"save_{slot}", help="Saves fingerprints of the phone numbers, accounts, UPI IDs, "
                                                              "links, emails and UTRs so later cases can link to this one."):
             try:
@@ -581,10 +587,26 @@ def rupees(amount):
 
 
 def show_network(net, labels=None):
-    st.graphviz_chart(network_dot(net, labels), width="stretch")
+    part = part_to_draw(net)
+    st.graphviz_chart(network_dot(part, labels), width="stretch")
+    if len(part["cases"]) < len(net["cases"]):
+        st.caption(f"The picture shows {len(part['cases'])} of {len(net['cases'])} cases, the best connected ones first. The table covers all of them.")
     st.dataframe([{"Shared detail": s["type"], "Value": s["preview"], "Cases": len(s["cases"]), "Case IDs": ", ".join(s["cases"])}
                   for s in net["shared"]], width="stretch", hide_index=True)
     st.caption("A shared detail is a lead to verify, not proof that the same people are behind every case.")
+
+
+def repeats_panel(net):
+    """Warn when several cases may be one complaint, so cases are not mistaken for victims."""
+    groups, count = possible_repeats(net, load_evidence(net["cases"]))
+    if not groups:
+        st.caption("No sign of repeat complaints here. The app does not store who complained, so one person's "
+                   "complaints in different words would not be noticed.")
+        return
+    st.warning(f"Some of these {len(net['cases'])} cases may be the same complaint saved more than once. "
+               f"Counting each of those once leaves {count}. Check the complainants before quoting a number of victims.")
+    st.dataframe([{"Why": g["why"], "Cases": len(g["cases"]), "Case IDs": ", ".join(g["cases"])} for g in groups],
+                 width="stretch", hide_index=True)
 
 
 def ignore_panel(net):
@@ -784,7 +806,7 @@ with col_main:
                         raw_text=payload, indicators=ioc, scam_type=str(output.get("label", "Unknown")), risk_level=level,
                         text_sha256=generate_hash(payload), image_sha256=st.session_state["ocr_image_sha256"] if from_shot else "",
                         source_type=source, rules=[n for n, _ in rules["hits"]], stages=stages)
-                    st.session_state["linked"] = search_cases(ioc, stages, payload)
+                    st.session_state["linked"] = search_cases(ioc, stages, payload, [st.session_state["case_details"][k] for k in ("text_sha256", "image_sha256")])
                     st.session_state["audit_log"].insert(0, {
                         "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
                         "verdict": str(output.get("label", "Unknown")),
@@ -923,6 +945,8 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     try:
         cases, inds = load_tables()
         ignored = load_ignored()
+        total = count_cases()
+        networks = find_networks(load_shared())
     except Exception as exc:
         logger.error("Case database unavailable: %s", exc)
         cases, inds, ignored = [], [], []
@@ -930,22 +954,22 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
     if not cases:
         st.caption("No cases recorded yet.")
     else:
-        repeats = len([c["script_hash"] for c in cases]) - len({c["script_hash"] for c in cases})
         k1, k2, k3 = st.columns(3)
-        k1.metric("Cases", len(cases)); k2.metric("Indicators", len(inds)); k3.metric("Repeated templates", repeats)
+        k1.metric("Cases", total["cases"]); k2.metric("Indicators", total["indicators"])
+        k3.metric("Repeated templates", total["cases"] - total["templates"])
+        if total["cases"] > len(cases):
+            st.caption(f"These two tables list the latest {len(cases):,} cases. Connected cases, below, covers all {total['cases']:,}.")
         st.dataframe([{"Case ID": c["case_id"], "Time (UTC)": c["created_at"][:19], "Station": c.get("station_id") or "",
                        "Type": c["scam_type"],
                        "Risk": c["risk_level"], "Template": c["script_hash"]} for c in cases], width="stretch", hide_index=True)
         st.dataframe([{"Case ID": i["case_id"], "Type": i["indicator_type"], "Preview": i["indicator_preview"]} for i in inds],
                      width="stretch", hide_index=True)
-        hidden = {(i["indicator_type"], i["indicator_value"]) for i in ignored}
-        networks = find_networks((i["case_id"], i["indicator_type"], i["indicator_value"], i["indicator_preview"]) for i in inds
-                                 if (i["indicator_type"], i["indicator_value"]) not in hidden)
         st.markdown("##### Connected cases")
         if networks:
-            pick = st.selectbox("Network", range(len(networks)), key=f"net_pick_{len(ignored)}_{len(cases)}",
+            pick = st.selectbox("Network", range(len(networks)), key=f"net_pick_{len(ignored)}_{total['cases']}",
                                 format_func=lambda n: f"Network {n + 1}: {len(networks[n]['cases'])} cases")
             show_network(networks[pick])
+            repeats_panel(networks[pick])
             ignore_panel(networks[pick])
         else:
             st.caption("No saved cases share a detail yet.")
