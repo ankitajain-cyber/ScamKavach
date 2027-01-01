@@ -188,3 +188,21 @@ def test_investigator_sees_old_networks_and_possible_repeats(app, monkeypatch):
     assert next(m for m in app.metric if m.label == "Cases").value == "4"
     assert "latest 1 cases" in captions(app)
     assert any("3 cases may be the same complaint" in w.value and "leaves 2" in w.value for w in app.warning)
+
+
+def test_news_is_fetched_only_when_opened(monkeypatch):
+    import urllib.request
+    calls = []
+
+    def offline(*args, **kwargs):
+        calls.append(1)
+        raise OSError("offline")
+    monkeypatch.setattr(urllib.request, "urlopen", offline)
+    import streamlit as st
+    st.cache_data.clear()
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    assert not app.exception and not calls
+    app.session_state["mode"] = "Scam news"
+    app.run()
+    assert not app.exception and calls
+    assert any("1930" in m.value for m in app.markdown)

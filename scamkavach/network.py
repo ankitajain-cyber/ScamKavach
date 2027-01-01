@@ -94,11 +94,11 @@ def network_dot(network: dict, labels: Dict[str, str] = None) -> str:
     """Graphviz drawing: boxes are cases, ovals are the details they share."""
     labels = labels or {}
     lines = ["graph {", 'layout=neato; overlap=false; splines=true; bgcolor="transparent";',
-             'node [fontname="Arial", fontsize=11, style=filled, color="#8A94A0"]; edge [color="#8A94A0"];']
+             'node [fontname="Arial", fontsize=11, style=filled, color="#7E9094"]; edge [color="#7E9094"];']
     for c in network["cases"]:
-        lines.append(f'{_quote("case " + c)} [shape=box, fillcolor="#FFFFFF", fontcolor="#262B33", label={_quote(labels.get(c, c))}];')
+        lines.append(f'{_quote("case " + c)} [shape=box, fillcolor="#FFFFFF", fontcolor="#102A30", label={_quote(labels.get(c, c))}];')
     for n, s in enumerate(network["shared"]):
-        lines.append(f'{_quote(f"detail {n}")} [shape=ellipse, fillcolor="#A47A36", fontcolor="#FFFFFF", '
+        lines.append(f'{_quote(f"detail {n}")} [shape=ellipse, fillcolor="#0B5F5F", fontcolor="#FFFFFF", '
                      f'label={_quote(_ONE.get(s["type"], s["type"]) + ": " + s["preview"])}];')
         lines += [f'{_quote("case " + c)} -- {_quote(f"detail {n}")};' for c in s["cases"]]
     return "\n".join(lines + ["}"])

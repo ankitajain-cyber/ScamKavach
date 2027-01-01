@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScamKavach</title>
+<meta name="claude:search" content="An interactive page that explains ScamKavach, a student prototype that checks scam messages and links cyber fraud complaints. Visitors match shared details across six invented complaints, see what is hidden and stored from one message, and watch innocent phone numbers create false links. Formal white and deep ink design.">
+<meta name="description" content="ScamKavach checks suspicious messages and links cyber fraud complaints that share a phone number, UPI ID or bank account. Try connecting six complaints yourself.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Devanagari:wght@400&family=Tiro+Devanagari+Hindi&display=swap">
+<style>
+:root{--ink:#102A30;--deep:#0B2025;--soft:#4A5E62;--teal:#0B5F5F;--mist:#A9D0CC;--tint:#EDF3F2;--line:#CBD6D5;--odd:#B8470B;--oddlite:#F2B48C;--head:'Tiro Devanagari Hindi',Georgia,serif}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;color-scheme:light;background:#fff;color:var(--ink);font:17px/1.6 'IBM Plex Sans','IBM Plex Sans Devanagari',system-ui,sans-serif;overflow-x:clip}
+h1,h2{font:400 clamp(34px,4.6vw,52px)/1.1 var(--head);margin:0;text-wrap:balance}
+h2{font-size:clamp(30px,3.6vw,42px)}
+h3{font-size:18px;font-weight:600;margin:0}
+p{margin:0;text-wrap:pretty}
+a{color:inherit;text-underline-offset:4px;text-decoration-thickness:1px}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.in{width:min(1180px,100% - 40px);margin-inline:auto}
+.dark{background:var(--ink);color:#fff}
+section{padding-block:clamp(56px,8vw,104px)}
+.lead{font-size:19px;max-width:60ch;margin-top:16px}
+.btn{display:inline-flex;align-items:center;min-height:46px;padding:8px 22px;border:1px solid currentColor;border-radius:4px;background:none;text-decoration:none;font-weight:500;transition:background-color .15s,color .15s}
+.btn.full{background:var(--teal);border-color:var(--teal);color:#fff}.btn.full:hover{background:#084848}
+.btn[hidden]{display:none}
+
+header .in{display:flex;align-items:center;justify-content:space-between;gap:8px 32px;flex-wrap:wrap;padding-block:20px}
+.logo{display:flex;align-items:center;gap:12px;font:400 27px/1 var(--head);text-decoration:none}
+.logo svg{width:27px;height:31px}
+nav{display:flex;flex-wrap:wrap;gap:0 26px}nav a{text-decoration:none;padding-block:10px}nav a:hover{text-decoration:underline}
+
+/* the desk */
+#cases{padding-block:clamp(28px,4vw,52px) 0}
+.desk{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:46px 50px;margin-block:38px 46px;grid-template-areas:"a b e" "f c d"}
+.slip{background:#fff;color:var(--ink);padding:20px 22px 22px;border-radius:3px;box-shadow:0 10px 24px -14px #000c}
+.slip h3{display:flex;justify-content:space-between;gap:12px;font-size:16px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.slip h3 span{font-weight:400;color:var(--soft)}
+.slip p{font-size:16px;line-height:1.65}
+.slip button{display:inline;padding:3px 1px;border:0;border-bottom:1px solid var(--ink);background:none;font-weight:500;white-space:nowrap;border-radius:0;transition:background-color .15s}
+.slip button:hover{background:var(--tint)}
+.slip button.pick{background:var(--ink);color:#fff;padding-inline:6px}
+.slip button.tied{background:#D5E9E6;border-color:var(--teal);color:#084848;padding-inline:6px}
+.slip button.odd{background:#FBE3D3;border-color:var(--odd);color:#8A3306}
+.slip button.clear{background:none;border-bottom-style:dashed;color:var(--soft)}
+#ties{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+#ties g{stroke:var(--mist);fill:var(--mist);stroke-width:4}#ties g.odd{stroke:var(--oddlite);fill:var(--oddlite)}
+#ties line{animation:tie .5s ease-out}
+@keyframes tie{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.deck{background:var(--deep);position:sticky;bottom:0;z-index:3}
+.deck .in{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px 34px;padding-block:14px;min-height:88px}
+.deck strong{font:400 32px/1.1 var(--head);white-space:nowrap}
+.deck div div{display:flex;flex-wrap:wrap;gap:10px}
+
+/* one message */
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:36px clamp(36px,6vw,88px);align-items:start}
+.views{display:grid;margin-top:28px;border-top:1px solid var(--line)}
+.views button{text-align:left;padding:16px 0;border:0;border-bottom:1px solid var(--line);background:none;color:var(--soft)}
+.views button b{display:block;font-weight:500;font-size:19px}
+.views button[aria-pressed=true]{color:var(--ink);border-bottom:2px solid var(--teal)}.views button[aria-pressed=true] b{font-weight:600}
+.paper{border:1px solid var(--ink);border-radius:3px;padding:clamp(22px,3.4vw,40px);min-height:372px;font-size:clamp(18px,1.7vw,21px);line-height:1.75}
+.paper mark{background:#FBE3D3;color:inherit;padding:2px 5px}.paper mark.hid{background:var(--ink);color:#fff}
+.paper dl{margin:0;display:grid;gap:22px}.paper dt{font-size:16px;color:var(--soft)}.paper dd{margin:0;overflow-wrap:anywhere;line-height:1.5}.paper dd small{display:block;font-size:15px;color:var(--soft);margin-top:4px}
+.under{margin-top:16px;color:var(--soft);font-size:16px;min-height:3.2em}
+
+/* innocent numbers */
+.sea{background:var(--tint)}
+.marks{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:clamp(3px,.6vw,8px)}
+.marks i{aspect-ratio:1;border-radius:50%;background:var(--teal);transition:background-color .3s}.marks i.no{background:none;border:2px solid var(--odd)}
+.big{display:flex;align-items:baseline;gap:16px;margin-bottom:22px;flex-wrap:wrap}.big b{font:400 clamp(64px,9vw,104px)/.9 var(--head)}.big span{font-size:19px;max-width:22ch;line-height:1.35}
+label{font-weight:600;display:block;margin-top:30px}
+input[type=range]{width:100%;height:44px;accent-color:var(--teal);margin:4px 0 0;display:block}
+.stops{display:flex;justify-content:space-between;color:var(--soft);font-size:16px;padding-inline:3px}
+.tick{display:flex;gap:12px;align-items:flex-start;font-weight:400;margin-top:26px;min-height:44px}.tick input{width:22px;height:22px;accent-color:var(--teal);flex:none;margin:3px 0 0}
+
+/* the app */
+.shot{margin:42px auto 0;max-width:900px;border:1px solid var(--line);border-radius:4px;overflow:hidden}.shot img{display:block;width:100%;height:auto}
+.does{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:30px;margin-top:38px}.does p{margin-top:6px;color:var(--soft);font-size:16px}
+
+table{width:100%;border-collapse:collapse;margin-top:30px}th,td{text-align:left;padding:16px 0;border-bottom:1px solid #ffffff3d;vertical-align:baseline;font-weight:400}
+th{font:400 clamp(28px,3.4vw,40px)/1.1 var(--head);white-space:nowrap;padding-right:28px;width:1%}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px clamp(36px,6vw,88px)}
+.dark .soft{color:#C5D5D6}
+.limits{list-style:none;padding:0;margin:30px 0 0}.limits li{padding:16px 0;border-bottom:1px solid #ffffff3d}
+footer{background:var(--deep);color:#fff;padding-block:44px}footer .in{display:flex;justify-content:space-between;gap:28px 60px;flex-wrap:wrap}footer p{max-width:52ch}
+.end{display:flex;flex-wrap:wrap;gap:22px 50px;align-items:center;justify-content:space-between}
+
+@media(max-width:940px){
+ .desk{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"a b" "d c" "e f";gap:42px 40px}
+ .split,.two{grid-template-columns:minmax(0,1fr)}.does{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .deck .in{grid-template-columns:minmax(0,1fr)}.paper{min-height:0}
+}
+@media(max-width:600px){
+ body{font-size:16px}nav{gap:0 20px}
+ .desk{grid-template-columns:minmax(0,1fr);grid-template-areas:none;gap:34px}.desk .slip{grid-area:auto!important}
+ .deck .in{padding-block:14px;min-height:0;gap:6px}.deck strong{font-size:25px}.deck p{font-size:15px;line-height:1.45}
+ .does{grid-template-columns:minmax(0,1fr);gap:22px}.marks{grid-template-columns:repeat(10,minmax(0,1fr));gap:7px}
+ th,td{display:block;width:auto;border:0;padding:0}th{padding-top:18px}td{padding-bottom:16px;border-bottom:1px solid #ffffff3d}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="dark"><div class="in">
+ <a class="logo" href="#cases"><svg viewBox="0 0 40 46" aria-hidden="true"><path d="M20 2 37 8v14c0 11-7.5 18.5-17 22C10.5 40.5 3 33 3 22V8Z" fill="#fff"/><path d="M13 27 27 17" stroke="#102A30" stroke-width="2.4"/><circle cx="13" cy="27" r="4.6" fill="#102A30"/><circle cx="27" cy="17" r="4.6" fill="#102A30"/></svg>ScamKavach</a>
+ <nav aria-label="Sections"><a href="#message">One message</a><a href="#innocent">False links</a><a href="#app">The app</a><a href="#results">Results</a></nav>
+</div></header>
+
+<main>
+<section id="cases" class="dark">
+ <div class="in">
+  <h1>Six people filed complaints. Some were cheated by the same gang.</h1>
+  <p class="lead">Find out who. Select an underlined detail, then select the same detail in another complaint. <span class="soft">All six are invented.</span></p>
+  <div class="desk" id="desk"></div>
+ </div>
+ <div class="deck"><div class="in"><strong id="count">0 of 4 found</strong><p id="say" role="status">Start with any underlined detail.</p><div><button class="btn full" id="main" hidden></button><button class="btn" id="aid">Show me one</button></div></div></div>
+</section>
+
+<section id="message"><div class="in split">
+ <div>
+  <h2>What happens to one message</h2>
+  <p class="lead">A message can hold a victim’s private details. ScamKavach hides many of them before the AI reads it, and never saves the message itself.</p>
+  <div class="views" role="group" aria-label="Three versions of the same message">
+   <button data-v="0" aria-pressed="true"><b>What the victim pastes</b>Scam signs are marked</button>
+   <button data-v="1" aria-pressed="false"><b>What the AI reads</b>Private numbers are hidden</button>
+   <button data-v="2" aria-pressed="false"><b>What a saved case keeps</b>Fingerprints, not the message</button>
+  </div>
+ </div>
+ <div><div class="paper" id="paper" aria-live="polite"></div><p class="under" id="under"></p></div>
+</div></section>
+
+<section id="innocent" class="sea"><div class="in split">
+ <div>
+  <h2>One innocent number can link strangers</h2>
+  <p class="lead">Two victims may both mention the same courier helpline. If the software treats it as a clue, it joins people who have nothing in common. Move the slider to see the damage.</p>
+  <label for="n">Innocent numbers added</label>
+  <input type="range" id="n" min="0" max="4" step="1" value="2" aria-valuetext="5">
+  <div class="stops" aria-hidden="true"><span>0</span><span>1</span><span>5</span><span>10</span><span>20</span></div>
+  <label class="tick"><input type="checkbox" id="rev"><span>A person reviews the 20 most-shared details and removes the innocent ones</span></label>
+ </div>
+ <div>
+  <p class="big" role="status"><b id="pc">50</b><span>of every 100 links join the right people</span></p>
+  <div class="marks" id="marks" aria-hidden="true"></div>
+  <p class="under">Average of 40 simulated sets of 400 invented complaints, with each innocent number in five complaints. The review assumes a person who makes no mistakes, so expect less in practice.</p>
+ </div>
+</div></section>
+
+<section id="app"><div class="in">
+ <h2>The app</h2>
+ <p class="lead">Paste a message and get a risk score with the reasons, in English and Hindi. It keeps working when the AI is unavailable, using its own offline model and rules.</p>
+ <figure class="shot"><img src="app.jpg" width="2000" height="1700" alt="The ScamKavach app rating an invented digital arrest message 100 out of 100, with the heading High risk: this looks like a scam."></figure>
+ <div class="does">
+  <div><h3>Checks a message</h3><p>An SMS, an email or a screenshot.</p></div>
+  <div><h3>Reads a whole chat</h3><p>Shows each stage of the scam, and whether money or an OTP was given.</p></div>
+  <div><h3>Links complaints</h3><p>By phone, UPI ID, account, link, email or transaction number.</p></div>
+  <div><h3>Writes the report</h3><p>A file to attach to a complaint at cybercrime.gov.in.</p></div>
+ </div>
+</div></section>
+
+<section id="results" class="dark"><div class="in two">
+ <div>
+  <h2>What was tested</h2>
+  <table>
+   <tr><th scope="row">98 of 106</th><td>complaints from 15 simulated fraud networks were connected</td></tr>
+   <tr><th scope="row">22 to 0</th><td>false pairs caused by one innocent number, before and after it was excluded</td></tr>
+   <tr><th scope="row">7 of 15</th><td>simulated networks were rebuilt exactly after that</td></tr>
+   <tr><th scope="row">75,799</th><td>real but unverified US call complaints (FTC, December 2026) were run through the linking. 23.5% shared a number with another complaint</td></tr>
+  </table>
+ </div>
+ <div>
+  <h2>What it cannot do yet</h2>
+  <ul class="limits">
+   <li>It is a student prototype. No police unit uses it, and it has not been tested on real fraud cases.</li>
+   <li>A link is a lead to check. It is not proof that the same people are behind two cases.</li>
+   <li>It does not read 1800 numbers, landlines, foreign numbers or Telegram names.</li>
+   <li>Email addresses, UPI IDs, passport numbers and dates of birth are not hidden from the AI. Never paste a real victim’s details.</li>
+  </ul>
+ </div>
+</div></section>
+
+<section><div class="in end"><div><h2>See how it is built</h2><p class="lead">The code, the tests and the invented complaints are all public.</p></div><a class="btn full" href="https://github.com/ankitajain-cyber/ScamKavach">Open the code on GitHub</a></div></section>
+</main>
+
+<footer><div class="in"><p><b>Lost money to a scam in India?</b><br>Call 1930 as soon as you can, tell your bank, then report it at <a href="https://cybercrime.gov.in">cybercrime.gov.in</a>.</p><p class="soft">ScamKavach is a student research prototype by Ankita Jain. Its results can be wrong and are not legal advice.</p></div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+/* ---- six complaints ---- */
+const slips=[
+ ['a','Bhopal','A “refund officer” called. I sent ₹12,000 to {upi}.'],
+ ['b','Pune','A man said he was from Cyber Cell and that I was under arrest. He called from {ph} and took ₹85,000 on {upi}.'],
+ ['c','Jaipur','Someone on {ph} said my parcel had drugs in it. I rang the courier’s helpline, {help}, to check, but I had already paid.'],
+ ['d','Kochi','I invested ₹2,10,000 through a WhatsApp group, in {acc}. The papers never came, so I called the courier on {help}.'],
+ ['e','Lucknow','They paid me ₹150 for an online task. Then I had to deposit ₹60,000 in {acc}.'],
+ ['f','Guwahati','A loan app is threatening to send edited photos to my family. The calls come from {lone}.']];
+const D={upi:['help.refund@okbank','UPI ID',[0,1]],ph:['98765 43210','phone number',[1,2]],help:['91234 56789','number',[2,3]],acc:['a/c 0000 1234 5678','bank account',[3,4]],lone:['90000 12345','phone number',[5]]};
+$('#desk').innerHTML=slips.map(([a,c,t],i)=>`<article class="slip" style="grid-area:${a}"><h3>Complaint ${i+1}<span>${c}</span></h3><p>${t.replace(/\{(\w+)\}/g,(_,k)=>`<button data-k="${k}" data-i="${i}" aria-pressed="false">${D[k][0]}</button>`)}</p></article>`).join('')+'<svg id="ties" aria-hidden="true"></svg>';
+const found=new Set;let cleared=false,pick=null;
+const groups=()=>{const g=[0,1,2,3,4,5];for(const k of found)if(!(k=='help'&&cleared)){const[x,y]=D[k][2],a=g[x],b=g[y];g.forEach((v,i)=>{if(v==b)g[i]=a})}
+ const m={};g.forEach((v,i)=>(m[v]??=[]).push(i+1));return Object.values(m).filter(v=>v.length>1)};
+const list=a=>a.length<2?a[0]:a.slice(0,-1).join(', ')+' and '+a.at(-1);
+const draw=()=>{const box=$('#desk').getBoundingClientRect(),R=$$('.slip').map(s=>s.getBoundingClientRect());
+ $('#ties').innerHTML=[...found].filter(k=>!(k=='help'&&cleared)).map(k=>{let[a,b]=D[k][2].map(i=>R[i]),l;
+  if(Math.abs(a.top-b.top)<Math.min(a.height,b.height)/2){if(a.left>b.left)[a,b]=[b,a];const y=(Math.max(a.top,b.top)+Math.min(a.bottom,b.bottom))/2-box.top;l=[a.right-box.left-9,y,b.left-box.left+9,y]}
+  else{if(a.top>b.top)[a,b]=[b,a];const x=(Math.max(a.left,b.left)+Math.min(a.right,b.right))/2-box.left;l=[x,a.bottom-box.top-9,x,b.top-box.top+9]}
+  const[x,y,X,Y]=l;return`<g${k=='help'?' class="odd"':''}><line pathLength="1" stroke-dasharray="1" x1="${x}" y1="${y}" x2="${X}" y2="${Y}"/><circle cx="${x}" cy="${y}" r="6"/><circle cx="${X}" cy="${Y}" r="6"/></g>`}).join('')};
+const say=t=>$('#say').textContent=t;
+const show=()=>{$$('.slip button').forEach(b=>{const k=b.dataset.k,on=found.has(k);b.className=pick==b?'pick':on?'tied'+(k=='help'?cleared?' clear':' odd':''):'';b.setAttribute('aria-pressed',pick==b||on)});
+ $('#count').textContent=found.size+' of 4 found';
+ const m=$('#main'),a=$('#aid');m.hidden=!(found.has('help')&&!cleared||found.size==4);m.textContent=found.has('help')&&!cleared?'Mark it as not suspicious':'Start again';
+ a.hidden=found.size==4&&!cleared;a.textContent=cleared&&found.has('help')?'Undo the mark':'Show me one';draw()};
+const story=k=>{const g=groups(),done=found.size==4;
+ if(k=='help'&&!cleared)return'That number is the courier’s genuine helpline. It now joins complaints 3 and 4, which share nothing else. An investigator can remove it.';
+ const s=g.map(v=>'complaints '+list(v)).join('; and ');
+ if(done&&cleared)return`Two networks: ${s}. Complaints 1 and 3 share nothing directly, but complaint 2 connects them. Complaint 6 stands alone.`;
+ if(done)return'All five look like one gang, but one of these links is false. Remove the courier’s number.';
+ return`Same ${D[k][1]}. Connected so far: ${s}.`};
+const tie=k=>{found.add(k);pick=null;say(story(k));show()};
+$('#desk').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.k;
+ if(found.has(k)){say(k=='help'&&cleared?'This number is marked as not suspicious, so it no longer joins complaints.':`Already connected: complaints ${list(D[k][2].map(i=>i+1))} share it.`);return}
+ if(pick==b){pick=null;say('Select any underlined detail.')}
+ else if(!pick){pick=b;say(`You picked the ${D[k][1]} in complaint ${+b.dataset.i+1}. Does it appear in another complaint?`)}
+ else if(pick.dataset.k==k)return tie(k);
+ else{pick=b;say('Those two do not match. Now look for this one in another complaint.')}show()});
+$('#aid').onclick=()=>{if(cleared&&found.has('help')){cleared=false;say(story('help'));show()}else{const k=['upi','ph','acc','help'].find(k=>!found.has(k));if(k)tie(k)}};
+$('#main').onclick=()=>{if(found.has('help')&&!cleared){cleared=true;say(found.size==4?story():'The false link is gone. The real ones stay. Keep looking.')}else{found.clear();cleared=false;pick=null;say('Start with any underlined detail.')}show()};
+const ro=new ResizeObserver(draw);ro.observe($('#desk'));document.fonts?.ready.then(draw);show();
+
+/* ---- one message: text, masks and fingerprints are the app's real output for this invented message ---- */
+const V=[['This is Inspector Rathore, <mark>Cyber Cell</mark>. Your <mark>Aadhaar</mark> 1234 5678 9012 is linked to an illegal parcel. <mark>Do not tell</mark> anyone. <mark>Pay Rs 85,000</mark> to safe.custody@okbank <mark>within 2 hours</mark> or you will be <mark>arrested</mark>. Call 98765 43210.','Six scam patterns: fake authority, an ID number, secrecy, a payment demand, urgency and a threat.'],
+['This is Inspector Rathore, Cyber Cell. Your Aadhaar <mark class="hid">[AADHAAR]</mark> is linked to an illegal parcel. Do not tell anyone. Pay Rs 85,000 to safe.custody@okbank within 2 hours or you will be arrested. Call <mark class="hid">[PHONE]</mark>.','The Aadhaar and phone numbers are gone. The UPI ID is not hidden yet, which is a known limit.'],
+['<dl><div><dt>Phone number</dt><dd>98XXXXXX10<small>fe449bb35f265e4570ebff51e1ac1d8af0f09475cc904cba7a2efa4e52d3af19</small></dd></div><div><dt>UPI ID</dt><dd>sa***@okbank<small>78ea4092c9ac6a97e6db6b5862ff73f32965104da206c8b1c9a4c95fe75de8dc</small></dd></div></dl>','The same number always gives the same fingerprint, so a later case can match it. Without the secret key, nobody can test guesses against it. The case also keeps the risk level, type and time.']];
+const view=n=>{$('#paper').innerHTML=V[n][0];$('#under').textContent=V[n][1];$$('.views button').forEach((b,i)=>b.setAttribute('aria-pressed',i==n))};
+$$('.views button').forEach((b,i)=>b.onclick=()=>view(i));view(0);
+
+/* ---- innocent numbers ---- */
+const N=[0,1,5,10,20],P=[100,85,50,23,7],Q=[100,100,100,100,77];
+$('#marks').innerHTML='<i></i>'.repeat(100);
+const sea=()=>{const i=+$('#n').value,v=($('#rev').checked?Q:P)[i];$('#n').setAttribute('aria-valuetext',N[i]);$('#pc').textContent=v;$$('#marks i').forEach((m,j)=>m.className=j<v?'':'no')};
+$('#n').oninput=$('#rev').onchange=sea;sea();
+}
+</script>
+</body>
+</html>
