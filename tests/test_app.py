@@ -190,19 +190,32 @@ def test_investigator_sees_old_networks_and_possible_repeats(app, monkeypatch):
     assert any("3 cases may be the same complaint" in w.value and "leaves 2" in w.value for w in app.warning)
 
 
-def test_news_is_fetched_only_when_opened(monkeypatch):
+def _feed(monkeypatch, reply):
+    import io
     import urllib.request
-    calls = []
-
-    def offline(*args, **kwargs):
-        calls.append(1)
-        raise OSError("offline")
-    monkeypatch.setattr(urllib.request, "urlopen", offline)
     import streamlit as st
+
+    def urlopen(*args, **kwargs):
+        if reply is None:
+            raise OSError("offline")
+        return io.BytesIO(reply)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     st.cache_data.clear()
+
+
+def test_news_sits_beside_every_mode_and_escapes_headlines(monkeypatch):
+    _feed(monkeypatch, b"<rss><channel><item><title>Fake &lt;img src=x onerror=alert(1)&gt; arrest</title>"
+                       b"<link>https://example.com/a?b=1&amp;quot;c</link><source>A &lt;b&gt;Paper&lt;/b&gt;</source></item></channel></rss>")
     app = AppTest.from_file(APP, default_timeout=60).run()
-    assert not app.exception and not calls
-    app.session_state["mode"] = "Scam news"
-    app.run()
-    assert not app.exception and calls
-    assert any("1930" in m.value for m in app.markdown)
+    for mode in ("One message", "A whole chat", "Demo: find the network"):
+        app.session_state["mode"] = mode
+        app.run()
+        assert not app.exception
+        item = next(m.value for m in app.markdown if 'class="news"' in m.value)
+        assert "&lt;img src=x" in item and "<img" not in item and "<b>" not in item
+
+
+def test_news_shows_safety_tips_when_the_feed_is_down(monkeypatch):
+    _feed(monkeypatch, None)
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    assert not app.exception and any("Call 1930 immediately" in m.value for m in app.markdown)

@@ -25,7 +25,7 @@ CSS = """
 }
 html, body, .stApp, .stMarkdown, button, input, textarea { font-family: var(--font) !important; }
 .stApp { background: #FFFFFF !important; color: var(--ink); }
-.block-container { padding-top: 1.6rem !important; max-width: 1060px; }
+.block-container { padding-top: 1.6rem !important; max-width: 1240px; }
 #MainMenu, footer { visibility: hidden; }
 header[data-testid="stHeader"] { background: transparent; }
 .stApp h1, .stApp h2, .stApp h3, .stApp h4 { font-family: var(--head) !important; font-weight: 400 !important; color: var(--ink) !important; letter-spacing: 0; }
@@ -85,6 +85,14 @@ section[data-testid="stSidebar"] { background: var(--tint) !important; }
 
 .note { color: var(--ink); line-height: 1.65; margin-bottom: .8rem; max-width: 62ch; }
 div[data-testid="stCode"] pre, .stCodeBlock pre { background: var(--tint) !important; border-radius: 4px; }
+
+/* ---------- news beside the main column ---------- */
+.stApp .st-key-news h4 { font-size: 1.3rem !important; padding-top: .5rem; }
+.news { padding: .1rem 0 .9rem; border-bottom: 1px solid var(--line); line-height: 1.45; }
+.news a { color: var(--ink) !important; font-weight: 500; text-decoration: none; }
+.news a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.news span { display:block; margin-top:.3rem; font-size:.88rem; color: var(--soft); }
+@media (min-width: 641px) { [data-testid="stColumn"]:has(> div .st-key-news) { border-left: 1px solid var(--line); padding-left: 1.6rem; } }
 
 /* ---------- chat analysis ---------- */
 .stages { display:grid; grid-template-columns: repeat(5, 1fr); gap: 0 14px; margin: .3rem 0 .8rem; }
