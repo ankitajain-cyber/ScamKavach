@@ -29,7 +29,7 @@ def text_key(text):
 
 
 def _mask_account(m):
-    part = "before" if m["before"] else "ifsc"
+    part = m.lastgroup
     return m[0][:m.start(part) - m.start()] + "[ACCOUNT_NUMBER]" + m[0][m.end(part) - m.start():]
 
 

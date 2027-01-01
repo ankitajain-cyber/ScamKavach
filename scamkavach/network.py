@@ -14,7 +14,7 @@ from typing import Dict, Iterable, List, Tuple
 def find_networks(rows: Iterable[Tuple[str, str, str, str]]) -> List[dict]:
     """rows: (case_id, indicator_type, match_key, preview). Returns the largest network first.
 
-    Each network: {"cases": [ids], "shared": [{"type", "preview", "cases"}]}.
+    Each network: {"cases": [ids], "shared": [{"type", "key", "preview", "cases"}]}.
     """
     users: Dict[tuple, set] = defaultdict(set)
     previews = {}
@@ -40,7 +40,7 @@ def find_networks(rows: Iterable[Tuple[str, str, str, str]]) -> List[dict]:
     for (kind, key), cases in shared.items():
         g = groups.setdefault(root(cases[0]), {"cases": set(), "shared": []})
         g["cases"].update(cases)
-        g["shared"].append({"type": kind, "preview": previews[(kind, key)], "cases": cases})
+        g["shared"].append({"type": kind, "key": key, "preview": previews[(kind, key)], "cases": cases})
     for g in groups.values():
         g["cases"] = sorted(g["cases"])
         g["shared"].sort(key=lambda s: (-len(s["cases"]), s["type"], s["preview"]))

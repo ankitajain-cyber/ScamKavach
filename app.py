@@ -17,8 +17,10 @@ import streamlit as st
 from defusedxml import ElementTree as SafeET
 
 from scamkavach import DATA_DIR, db, offline_model
+from scamkavach.ai_pause import AiPause
 from scamkavach.analyzer import analyze_message, is_configured
-from scamkavach.case_linker import compute_sha256, find_linked_cases, key_problem, load_tables, match_rows, record_case
+from scamkavach.case_linker import (compute_sha256, find_linked_cases, ignore_detail, key_problem, load_ignored, load_tables,
+                                    match_rows, record_case, restore_detail)
 from scamkavach.chat_analysis import STAGES, analyze_chat
 from scamkavach.examples import EXAMPLES
 from scamkavach.indicators import extract_indicators
@@ -247,6 +249,12 @@ def shared_state():
     return {"lock": threading.Lock(), "cache": OrderedDict(), "day": "", "ai_calls": 0}
 
 
+@st.cache_resource
+def ai_pause():
+    """Shared by every visitor, so one failed call spares everyone else the wait."""
+    return AiPause()
+
+
 def cache_get(key):
     s = shared_state()
     with s["lock"]:
@@ -336,10 +344,18 @@ def run_analysis(text):
         return local_result(text, "Checked with ScamKavach's built-in offline model.")
     if st.session_state["live_scans"] >= MAX_LIVE_SCANS:
         return local_result(text, f"You have used all {MAX_LIVE_SCANS} AI checks for this session, so the built-in offline model was used.")
+    pause = ai_pause()
+    if not pause.may_call():
+        return local_result(text, "The AI service is not responding right now, so the built-in offline model was used.")
     if not take_ai_budget():
         return local_result(text, "Today's AI checks are used up, so the built-in offline model was used.")
     st.session_state["live_scans"] += 1
+    started = pause.now()
     output = analyze_message(text)          # masking happens inside analyze_message
+    if output.get("_reason") in ("rate_limited", "unavailable"):
+        pause.failed(started)
+    else:
+        pause.worked()
     if "error" in output:
         return local_result(text, output["error"] + " The built-in offline model was used instead.")
     output["_source"] = "live AI"
@@ -569,6 +585,38 @@ def show_network(net, labels=None):
     st.dataframe([{"Shared detail": s["type"], "Value": s["preview"], "Cases": len(s["cases"]), "Case IDs": ", ".join(s["cases"])}
                   for s in net["shared"]], width="stretch", hide_index=True)
     st.caption("A shared detail is a lead to verify, not proof that the same people are behind every case.")
+
+
+def ignore_panel(net):
+    """Investigators can stop an innocent shared detail from joining unrelated cases."""
+    with st.expander("Mark a detail as not suspicious"):
+        st.caption("Use this for details that belong to a genuine business, such as a courier or bank number. "
+                   "It stops joining cases, for every unit. You can undo it below.")
+        # New boxes whenever the list changes, so an old choice can never point at a different detail.
+        version = hashlib.sha256(repr([(s["type"], s["key"]) for s in net["shared"]]).encode()).hexdigest()[:12]
+        n = st.selectbox("Detail", range(len(net["shared"])), key=f"ignore_pick_{version}", format_func=lambda i:
+                         f"{net['shared'][i]['type']}: {net['shared'][i]['preview']} ({len(net['shared'][i]['cases'])} cases)")
+        reason = st.text_input("Reason", key=f"ignore_reason_{version}", max_chars=200,
+                               placeholder="e.g. courier company helpline, verified")
+        if st.button("Mark as not suspicious", key="ignore_go"):
+            if not reason.strip():
+                st.error("Write a reason first.")
+            else:
+                s = net["shared"][n]
+                ignore_detail(s["type"], s["key"], s["preview"], reason)
+                st.rerun()
+
+
+def ignored_list(ignored):
+    if not ignored:
+        return
+    with st.expander(f"Details marked as not suspicious ({len(ignored)})"):
+        for i in ignored:
+            left, right = st.columns([4, 1])
+            left.markdown(f"**{md(i['indicator_type'])}: {md(i['indicator_preview'])}** · {md(i['reason'])} · {i['created_at'][:10]}")
+            if right.button("Undo", key=f"undo_{i['indicator_type']}_{i['indicator_value']}"):
+                restore_detail(i["indicator_type"], i["indicator_value"])
+                st.rerun()
 
 
 @st.cache_resource
@@ -874,9 +922,10 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
         st.warning(f"New cases are not being saved or linked. {key_problem()} Add a private key to the app's secrets.")
     try:
         cases, inds = load_tables()
+        ignored = load_ignored()
     except Exception as exc:
         logger.error("Case database unavailable: %s", exc)
-        cases, inds = [], []
+        cases, inds, ignored = [], [], []
         st.error("The case database could not be reached. Check DATABASE_URL in the app's secrets.")
     if not cases:
         st.caption("No cases recorded yet.")
@@ -889,14 +938,18 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
                        "Risk": c["risk_level"], "Template": c["script_hash"]} for c in cases], width="stretch", hide_index=True)
         st.dataframe([{"Case ID": i["case_id"], "Type": i["indicator_type"], "Preview": i["indicator_preview"]} for i in inds],
                      width="stretch", hide_index=True)
-        networks = find_networks((i["case_id"], i["indicator_type"], i["indicator_value"], i["indicator_preview"]) for i in inds)
+        hidden = {(i["indicator_type"], i["indicator_value"]) for i in ignored}
+        networks = find_networks((i["case_id"], i["indicator_type"], i["indicator_value"], i["indicator_preview"]) for i in inds
+                                 if (i["indicator_type"], i["indicator_value"]) not in hidden)
         st.markdown("##### Connected cases")
         if networks:
-            pick = st.selectbox("Network", range(len(networks)), key="net_pick",
+            pick = st.selectbox("Network", range(len(networks)), key=f"net_pick_{len(ignored)}_{len(cases)}",
                                 format_func=lambda n: f"Network {n + 1}: {len(networks[n]['cases'])} cases")
             show_network(networks[pick])
+            ignore_panel(networks[pick])
         else:
             st.caption("No saved cases share a detail yet.")
+        ignored_list(ignored)
         st.caption("Cases saved under an older key appear in separate networks from newer ones.")
         st.caption("Indicator values are stored only as keyed fingerprints; previews are redacted and links are defanged.")
 

@@ -118,3 +118,47 @@ def test_sign_in_lock_holds_in_a_new_browser_session(app):
     other = AppTest.from_file(APP, default_timeout=60).run()
     assert "Too many wrong passwords" in sign_in(other, "right-password")
     assert not other.session_state["is_admin"]
+
+
+def test_ai_is_called_once_then_paused_for_everyone(app, monkeypatch):
+    from scamkavach import analyzer
+    calls = []
+
+    def busy(text):
+        calls.append(text)
+        return {"error": "The AI service is busy.", "_reason": "rate_limited"}
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setattr(analyzer, "analyze_message", busy)
+    check(app.run())
+    check(app)
+    other = AppTest.from_file(APP, default_timeout=60).run()
+    assert "offline model" in check(other)
+    assert len(calls) == 1
+
+
+def test_investigator_marks_a_detail_as_not_suspicious_and_undoes_it(app, monkeypatch, tmp_path):
+    monkeypatch.setenv("CASE_LINK_KEY", "k" * 32)
+    for _ in range(2):
+        case_linker.record_case(indicators={"Phone numbers": ["6999999999"], "UPI IDs": ["a.b@demobank"]},
+                                db_path=tmp_path / "cases.db")
+    for fn in (case_linker.load_ignored, case_linker.ignore_detail, case_linker.restore_detail):
+        monkeypatch.setattr(fn, "__defaults__", (tmp_path / "cases.db",))
+    app.run()
+    app.session_state["is_admin"] = True
+    app.run()
+    app.button(key="ignore_go").click()
+    app.run()
+    assert "Write a reason" in app.error[0].value
+    next(t for t in app.text_input if t.label == "Reason").set_value("courier")
+    app.button(key="ignore_go").click()
+    app.run()
+    assert not app.exception
+    assert [i["indicator_type"] for i in case_linker.load_ignored()] == ["Phone numbers"]
+    assert next(t for t in app.text_input if t.label == "Reason").value == ""
+    app.button(key="ignore_go").click()         # a second press must not mark the next detail
+    app.run()
+    assert len(case_linker.load_ignored()) == 1
+    next(b for b in app.button if b.label == "Undo").click()
+    app.run()
+    assert not app.exception
+    assert app.button(key="ignore_go")

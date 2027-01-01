@@ -21,6 +21,11 @@ SQLITE_PATH = ROOT_DIR / "scam_cases.db"
 _schema_ready = set()
 _lock = threading.Lock()
 
+# Details an investigator marked as not suspicious (e.g. a courier's number). They no longer join cases.
+_IGNORED = """
+        CREATE TABLE IF NOT EXISTS ignored_details (
+            indicator_type TEXT NOT NULL, indicator_value TEXT NOT NULL, indicator_preview TEXT,
+            reason TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (indicator_type, indicator_value));"""
 _SCHEMA = {
     "sqlite": """
         CREATE TABLE IF NOT EXISTS cases (
@@ -29,6 +34,7 @@ _SCHEMA = {
         CREATE TABLE IF NOT EXISTS indicators (
             id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT NOT NULL REFERENCES cases(case_id),
             indicator_type TEXT NOT NULL, indicator_value TEXT NOT NULL, indicator_preview TEXT);
+    """ + _IGNORED + """
     """,
     "postgres": """
         CREATE TABLE IF NOT EXISTS cases (
@@ -37,12 +43,13 @@ _SCHEMA = {
         CREATE TABLE IF NOT EXISTS indicators (
             id BIGSERIAL PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
             indicator_type TEXT NOT NULL, indicator_value TEXT NOT NULL, indicator_preview TEXT);
-    """,
+    """ + _IGNORED,
 }
 _INDEXES = [
-    "CREATE INDEX IF NOT EXISTS idx_indicator_lookup ON indicators (indicator_type, indicator_value)",
     "CREATE INDEX IF NOT EXISTS idx_cases_script_hash ON cases (script_hash)",
     "CREATE INDEX IF NOT EXISTS idx_cases_created ON cases (created_at)",
+    # last, so tables are locked in the same order as when a case is saved
+    "CREATE INDEX IF NOT EXISTS idx_indicator_lookup ON indicators (indicator_type, indicator_value)",
 ]
 
 
@@ -109,6 +116,17 @@ def _ensure_schema(conn: _Conn, key):
     with _lock:
         if key in _schema_ready:
             return
+        if conn.kind == "postgres":
+            # Creating indexes locks the tables, which can deadlock with a unit that is saving. So do it only
+            # when needed, one unit at a time. ignored_details is the newest table: if it exists, so does the rest
+            # (all of this is one transaction). Check for the newest table or column here when adding one.
+            ready = "SELECT to_regclass('ignored_details') IS NOT NULL AS ok"
+            if not conn.query(ready)[0]["ok"]:
+                conn.execute("SELECT pg_advisory_xact_lock(727001)")
+            if conn.query(ready)[0]["ok"]:
+                conn.raw.commit()
+                _schema_ready.add(key)
+                return
         for stmt in [s for s in _SCHEMA[conn.kind].split(";") if s.strip()] + _INDEXES:
             conn.execute(stmt)
         # upgrade databases created by older versions of the app
