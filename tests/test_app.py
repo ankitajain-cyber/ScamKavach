@@ -139,7 +139,8 @@ def test_ai_is_called_once_then_paused_for_everyone(app, monkeypatch):
 def test_investigator_marks_a_detail_as_not_suspicious_and_undoes_it(app, monkeypatch, tmp_path):
     monkeypatch.setenv("CASE_LINK_KEY", "k" * 32)
     for _ in range(2):
-        case_linker.record_case(indicators={"Phone numbers": ["6999999999"]}, db_path=tmp_path / "cases.db")
+        case_linker.record_case(indicators={"Phone numbers": ["6999999999"], "UPI IDs": ["a.b@demobank"]},
+                                db_path=tmp_path / "cases.db")
     for fn in (case_linker.load_ignored, case_linker.ignore_detail, case_linker.restore_detail):
         monkeypatch.setattr(fn, "__defaults__", (tmp_path / "cases.db",))
     app.run()
@@ -148,11 +149,15 @@ def test_investigator_marks_a_detail_as_not_suspicious_and_undoes_it(app, monkey
     app.button(key="ignore_go").click()
     app.run()
     assert "Write a reason" in app.error[0].value
-    app.text_input(key="ignore_reason").set_value("courier")
+    next(t for t in app.text_input if t.label == "Reason").set_value("courier")
     app.button(key="ignore_go").click()
     app.run()
     assert not app.exception
-    assert "No saved cases share a detail yet." in captions(app)
+    assert [i["indicator_type"] for i in case_linker.load_ignored()] == ["Phone numbers"]
+    assert next(t for t in app.text_input if t.label == "Reason").value == ""
+    app.button(key="ignore_go").click()         # a second press must not mark the next detail
+    app.run()
+    assert len(case_linker.load_ignored()) == 1
     next(b for b in app.button if b.label == "Undo").click()
     app.run()
     assert not app.exception

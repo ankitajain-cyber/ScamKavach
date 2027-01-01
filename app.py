@@ -592,9 +592,12 @@ def ignore_panel(net):
     with st.expander("Mark a detail as not suspicious"):
         st.caption("Use this for details that belong to a genuine business, such as a courier or bank number. "
                    "It stops joining cases, for every unit. You can undo it below.")
-        n = st.selectbox("Detail", range(len(net["shared"])), key="ignore_pick", format_func=lambda i:
+        # New boxes whenever the list changes, so an old choice can never point at a different detail.
+        version = hashlib.sha256(repr([(s["type"], s["key"]) for s in net["shared"]]).encode()).hexdigest()[:12]
+        n = st.selectbox("Detail", range(len(net["shared"])), key=f"ignore_pick_{version}", format_func=lambda i:
                          f"{net['shared'][i]['type']}: {net['shared'][i]['preview']} ({len(net['shared'][i]['cases'])} cases)")
-        reason = st.text_input("Reason", key="ignore_reason", max_chars=200, placeholder="e.g. courier company helpline, verified")
+        reason = st.text_input("Reason", key=f"ignore_reason_{version}", max_chars=200,
+                               placeholder="e.g. courier company helpline, verified")
         if st.button("Mark as not suspicious", key="ignore_go"):
             if not reason.strip():
                 st.error("Write a reason first.")
@@ -940,7 +943,7 @@ if st.session_state["is_admin"] and secret("ADMIN_PASSWORD"):
                                  if (i["indicator_type"], i["indicator_value"]) not in hidden)
         st.markdown("##### Connected cases")
         if networks:
-            pick = st.selectbox("Network", range(len(networks)), key="net_pick",
+            pick = st.selectbox("Network", range(len(networks)), key=f"net_pick_{len(ignored)}_{len(cases)}",
                                 format_func=lambda n: f"Network {n + 1}: {len(networks[n]['cases'])} cases")
             show_network(networks[pick])
             ignore_panel(networks[pick])
