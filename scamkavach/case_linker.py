@@ -118,7 +118,10 @@ rbi.org.in""".split())
 
 
 def _never_links(indicator_type: str, norm: str) -> bool:
-    """Details that appear in unrelated complaints: filler such as 9999999999, government sites, company home pages."""
+    """Details that say nothing about who is behind a case: filler such as 9999999999, part of a phone number
+    (833), government sites, company home pages."""
+    if indicator_type == "Phone numbers" and not 10 <= len(norm) <= 15:      # 10 in India and the US, 15 at most anywhere
+        return True
     if indicator_type in ("Phone numbers", "Bank accounts", "UTRs"):
         return len(set(norm)) == 1
     host = norm.split("/")[0]
