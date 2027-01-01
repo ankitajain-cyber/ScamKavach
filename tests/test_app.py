@@ -23,7 +23,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(case_linker.db.connect.__wrapped__, "__defaults__", (tmp_path / "cases.db",))
     for fn in (case_linker.record_case, case_linker.find_linked_cases, case_linker.load_tables, case_linker.load_ignored,
                case_linker.load_shared, case_linker.load_evidence, case_linker.count_cases,
-               case_linker.ignore_detail, case_linker.restore_detail):
+               case_linker.ignore_detail, case_linker.restore_detail, case_linker.log_activity, case_linker.load_activity):
         monkeypatch.setattr(fn, "__defaults__", tuple(
             tmp_path / "cases.db" if d == case_linker.DEFAULT_DB_PATH else d for d in fn.__defaults__))
     st.cache_resource.clear()

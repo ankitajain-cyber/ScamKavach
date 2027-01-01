@@ -287,6 +287,25 @@ def find_linked_cases(
     return results
 
 
+def _log(conn, action: str, detail: str = ""):
+    conn.execute("INSERT INTO activity_log (created_at, station_id, action, detail) VALUES (?, ?, ?, ?)",
+                 (datetime.now(timezone.utc).isoformat(), station_id(), action, detail))
+
+
+def log_activity(action: str, detail: str = "", db_path: Path = DEFAULT_DB_PATH):
+    """Record something that changes no case, such as a sign-in. Changes to cases log themselves."""
+    with db.connect(db_path) as conn:
+        _log(conn, action, detail)
+
+
+def load_activity(db_path: Path = DEFAULT_DB_PATH, limit: int = 500) -> List[dict]:
+    """The latest entries in the activity log, newest first."""
+    if _no_database(db_path):
+        return []
+    with db.connect(db_path) as conn:
+        return conn.query("SELECT created_at, station_id, action, detail FROM activity_log ORDER BY id DESC LIMIT ?", (limit,))
+
+
 def record_case(
     raw_text: str = "",
     indicators: Optional[Dict[str, List[str]]] = None,
@@ -323,6 +342,7 @@ def record_case(
             "INSERT INTO indicators (case_id, indicator_type, indicator_value, indicator_preview) VALUES (?, ?, ?, ?)",
             [(final_id, t, d, p) for t, d, p in pairs],
         )
+        _log(conn, "Case saved", final_id)      # same transaction: no case without an entry, and no entry without a case
     return {"case_id": final_id, "stored_indicator_count": len(pairs)}
 
 
@@ -338,14 +358,20 @@ def ignore_detail(indicator_type: str, digest: str, preview: str, reason: str, d
     if not reason.strip():
         raise ValueError("A reason is required.")
     with db.connect(db_path) as conn:
-        conn.execute("INSERT INTO ignored_details (indicator_type, indicator_value, indicator_preview, reason, created_at) "
-                     "VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                     (indicator_type, digest, preview, reason.strip()[:200], datetime.now(timezone.utc).isoformat()))
+        added = conn.execute(
+            "INSERT INTO ignored_details (indicator_type, indicator_value, indicator_preview, reason, created_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            (indicator_type, digest, preview, reason.strip()[:200], datetime.now(timezone.utc).isoformat()))
+        if added:       # 0 when another investigator marked it first
+            _log(conn, "Marked not suspicious", f"{indicator_type}: {preview}. Reason: {reason.strip()[:200]}")
 
 
 def restore_detail(indicator_type: str, digest: str, db_path: Path = DEFAULT_DB_PATH):
     with db.connect(db_path) as conn:
-        conn.execute("DELETE FROM ignored_details WHERE indicator_type = ? AND indicator_value = ?", (indicator_type, digest))
+        row = conn.query("SELECT indicator_preview, reason FROM ignored_details WHERE indicator_type = ? AND indicator_value = ?",
+                         (indicator_type, digest))
+        if conn.execute("DELETE FROM ignored_details WHERE indicator_type = ? AND indicator_value = ?", (indicator_type, digest)):
+            _log(conn, "Mark undone", f"{indicator_type}: {row[0]['indicator_preview']}. Reason was: {row[0]['reason']}")
 
 
 def match_rows(case_id: str, text: str, key: bytes) -> List[tuple]:

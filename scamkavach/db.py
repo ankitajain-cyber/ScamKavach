@@ -26,6 +26,10 @@ _IGNORED = """
         CREATE TABLE IF NOT EXISTS ignored_details (
             indicator_type TEXT NOT NULL, indicator_value TEXT NOT NULL, indicator_preview TEXT,
             reason TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (indicator_type, indicator_value));"""
+# What happened and when. The app only ever adds rows here.
+_ACTIVITY = """
+        CREATE TABLE IF NOT EXISTS activity_log (
+            id {id}, created_at TEXT NOT NULL, station_id TEXT, action TEXT NOT NULL, detail TEXT NOT NULL);"""
 _SCHEMA = {
     "sqlite": """
         CREATE TABLE IF NOT EXISTS cases (
@@ -34,8 +38,7 @@ _SCHEMA = {
         CREATE TABLE IF NOT EXISTS indicators (
             id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT NOT NULL REFERENCES cases(case_id),
             indicator_type TEXT NOT NULL, indicator_value TEXT NOT NULL, indicator_preview TEXT);
-    """ + _IGNORED + """
-    """,
+    """ + _IGNORED + _ACTIVITY.format(id="INTEGER PRIMARY KEY AUTOINCREMENT"),
     "postgres": """
         CREATE TABLE IF NOT EXISTS cases (
             case_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, station_id TEXT,
@@ -43,7 +46,7 @@ _SCHEMA = {
         CREATE TABLE IF NOT EXISTS indicators (
             id BIGSERIAL PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
             indicator_type TEXT NOT NULL, indicator_value TEXT NOT NULL, indicator_preview TEXT);
-    """ + _IGNORED,
+    """ + _IGNORED + _ACTIVITY.format(id="BIGSERIAL PRIMARY KEY"),
 }
 _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_cases_script_hash ON cases (script_hash)",
@@ -98,7 +101,8 @@ class _Conn:
         return [dict(r) for r in cur.fetchall()]
 
     def execute(self, sql, params=()):
-        self.raw.execute(self._sql(sql), params)
+        """Run a statement and return how many rows it changed."""
+        return self.raw.execute(self._sql(sql), params).rowcount
 
     def executemany(self, sql, rows):
         if not rows:
@@ -118,9 +122,9 @@ def _ensure_schema(conn: _Conn, key):
             return
         if conn.kind == "postgres":
             # Creating indexes locks the tables, which can deadlock with a unit that is saving. So do it only
-            # when needed, one unit at a time. ignored_details is the newest table: if it exists, so does the rest
+            # when needed, one unit at a time. activity_log is the newest table: if it exists, so does the rest
             # (all of this is one transaction). Check for the newest table or column here when adding one.
-            ready = "SELECT to_regclass('ignored_details') IS NOT NULL AS ok"
+            ready = "SELECT to_regclass('activity_log') IS NOT NULL AS ok"
             if not conn.query(ready)[0]["ok"]:
                 conn.execute("SELECT pg_advisory_xact_lock(727001)")
             if conn.query(ready)[0]["ok"]:

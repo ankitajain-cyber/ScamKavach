@@ -36,6 +36,7 @@ Training data: the [UCI SMS Spam Collection](https://archive.ics.uci.edu/dataset
 - **The message text is never stored.** For case linking, indicators are stored only as keyed HMAC-SHA256 fingerprints with a redacted preview.
 - Cases are saved and linked only when a private `CASE_LINK_KEY` (32+ characters) is set. Without one, checks still work but nothing is saved. Cases saved by earlier versions still link.
 - The case database is visible only to signed-in investigators (`ADMIN_PASSWORD`). It is off when no password is set. Five wrong passwords lock sign-in for 15 minutes for everyone; the count resets if the app restarts.
+- An activity log in the investigator view records sign-ins, wrong passwords, saved cases, and details marked or undone. The app can only add to it, but anyone with direct access to the database can change it. With one shared password it cannot show who did something.
 - AI use is limited per session and per day across all users (`DAILY_AI_LIMIT`).
 - Untrusted text (messages, AI output, news headlines) is escaped before display.
 
