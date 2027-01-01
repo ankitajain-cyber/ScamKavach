@@ -162,7 +162,7 @@ def analyze_message(text: str) -> dict:
     system_prompt = SYSTEM_PROMPT + fetch_latest_threat_intel()
     contents = _wrap_untrusted(safe_text)
     start = time.perf_counter()
-    errors, rate_limited = [], False
+    errors, rate_limited, unavailable = [], False, False
 
     for model in MODELS:
         try:
@@ -189,9 +189,10 @@ def analyze_message(text: str) -> dict:
         except Exception as e:  # network, quota, server errors
             code, status = getattr(e, "code", ""), getattr(e, "status", "")
             rate_limited = rate_limited or code == 429 or status == "RESOURCE_EXHAUSTED"
+            unavailable = unavailable or code != 400      # 400 is about this one request, not the service
             errors.append(f"{model}: {type(e).__name__} {code} {status}".strip())
 
     logger.warning("ScamKavach analysis failed: %s", " | ".join(errors))
     if rate_limited:
         return {"error": "The AI service is busy or its free quota is used up.", "_reason": "rate_limited"}
-    return {"error": "The AI service could not analyze this message.", "_reason": "failed"}
+    return {"error": "The AI service could not analyze this message.", "_reason": "unavailable" if unavailable else "failed"}

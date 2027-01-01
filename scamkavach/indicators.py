@@ -1,7 +1,8 @@
 """Extract the details that can connect one scam to another.
 
 Patterns accept the ways scammers hide numbers: spaces between digits
-("9 8 7 6 ...") and Devanagari digits (९८७६...). Extracted numbers use plain digits.
+("9 8 7 6 ..."), Devanagari digits (९८७६...), letters for digits ("98765O43l0"),
+"name(at)bank" and links without http://. Extracted numbers use plain digits.
 """
 import re
 
@@ -10,6 +11,19 @@ URL_RE = re.compile(
     r"|\b(?:bit\.ly|tinyurl\.com|cutt\.ly|rb\.gy|is\.gd|t\.co)/[^\s<>\"']+",
     re.I,
 )
+# Links without http://. Endings that are also words ("paid.in cash") need a path, hyphen or digit as well.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_BARE = rf"(?<![\w@./:-])(?:{_LABEL}\.)+"
+_PATH = r"(?:/[^\s<>\"']*)?(?![\w@-])"
+BARE_URL_RE = re.compile(
+    rf"{_BARE}(?:com|net|org|xyz|icu|buzz|example){_PATH}"
+    rf"|(?=[a-z0-9.-]*[-/0-9])(?=[a-z0-9.-]*[a-z]{{3}}){_BARE}(?:in|info|top|online|site|shop|club|live|app|link|click|vip|co|io|me){_PATH}", re.I)
+_BRACKET_AT = re.compile(r"\s*[(\[{]\s*at\s*[)\]}]\s*", re.I)
+_BRACKET_DOT = re.compile(r"\s*[(\[{]\s*(?:dot|\.)\s*[)\]}]\s*", re.I)
+# "UPI name at bank": only after the word UPI, and only when the name or the bank part looks like a real UPI ID
+_SPOKEN_UPI = re.compile(r"\bupi\b(?:\s*(?:id|is|hai|[:=-]))*\s*(?P<name>[\w.-]{2,})\s+at\s+(?P<bank>[a-z]{2,})\b(?!\.[a-z])", re.I)
+_UPI_BANKS = set("okaxis oksbi okicici okhdfcbank ybl ibl axl paytm ptsbi ptyes ptaxis pthdfc apl yapl upi sbi "
+                 "hdfcbank icici axisbank kotak barodampay pnb cnrb fbl airtel freecharge".split())
 EMAIL_RE = re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+")
 UPI_RE = re.compile(r"\b[\w.\-]{2,}@[a-z]{2,}(?!\w|\.[a-z])", re.I)
 
@@ -18,15 +32,19 @@ UPI_RE = re.compile(r"\b[\w.\-]{2,}@[a-z]{2,}(?!\w|\.[a-z])", re.I)
 _M = "[6-9६-९]"
 PHONE_RE = re.compile(
     rf"(?<!\d)(?:\+?(?:91|९१)[\s-]?|[0०])?"
-    rf"(?:{_M}\d{{4}}[\s-]?\d{{5}}|{_M}\d\d[ -]\d{{3}}[ -]\d{{4}}|{_M}\d{{3}}[ -]\d{{3}}[ -]\d{{3}}|{_M}(?:[ .-]\d){{9}})(?!\d)")
+    rf"(?:{_M}\d{{4}}[\s-]?\d{{5}}|{_M}\d\d[ -]\d{{3}}[ -]\d{{4}}|{_M}\d{{3}}[ -]\d{{3}}[ -]\d{{3}}|{_M}(?:[ .-]\d){{9}})(?!\d)"
+    r"|(?<!\w)(?:\+?91[\s-]?|0)?[6-9][\dOoIl]{4}[\s-]?[\dOoIl]{5}(?!\w)")      # O for 0, l or I for 1
 
 # Bank accounts have no fixed format, so a number only counts next to words that say what it is.
+# After just a bank name or "transfer to" it needs 11+ digits and must not look like a phone or helpline.
 _ACCOUNT_NO = r"\d(?:[ -]?\d){8,17}(?![ -]?\d)"
 ACCOUNT_RE = re.compile(
     r"(?:\b(?:a/?c|acct|account|khata)\b|खाता|खाते|अकाउंट)"
     r"(?:[ \t]*(?:\b(?:no|number|num|sankhya|is|hai)\b|नंबर|संख्या|है|[.:#=-]))*[ \t]*"
     rf"(?P<before>{_ACCOUNT_NO})"
-    rf"|(?<!\d)(?P<ifsc>{_ACCOUNT_NO})[ \t,;.(]*(?:\bwith\b[ \t]*)?\bifsc\b", re.I)
+    rf"|(?<!\d)(?P<ifsc>{_ACCOUNT_NO})[ \t,;.(]*(?:\bwith\b[ \t]*)?\bifsc\b"
+    r"|\b(?:(?:sbi|hdfc|icici|axis|pnb|kotak|canara|bob|boi|idfc|idbi|indusind|union|yes)(?:[ \t]+bank)?|(?:transfer|send|deposit)(?:[ \t]+(?:money|it|rs\.?[ \t]*[\d,]+))?[ \t]+(?:to|in|into))"
+    r"[ \t:.-]*(?P<loose>(?!1800|1860|91[ -]?[6-9]|0[6-9]\d{9}(?!\d))\d(?:[ -]?\d){10,17}(?![ -]?\d))", re.I)
 
 # UTR: 12 digits for UPI and IMPS, 16 characters for NEFT, 22 for RTGS. Needs a word such as "UTR" before it.
 UTR_RE = re.compile(
@@ -40,6 +58,10 @@ def plain_digits(text: str) -> str:
     return (text or "").translate({0x0966 + i: str(i) for i in range(10)})
 
 
+def _phone(found: str) -> str:
+    return plain_digits(found).translate(str.maketrans("OoIl", "0011"))
+
+
 def _unique(items):
     seen = []
     for item in items:
@@ -51,9 +73,13 @@ def _unique(items):
 
 def extract_indicators(text):
     text = text or ""
-    emails = _unique(EMAIL_RE.findall(text))
-    upi = [u for u in _unique(UPI_RE.findall(text)) if not any(u in e for e in emails)]
-    links = _unique(URL_RE.findall(text))
+    clear = re.sub(r"(?i)\bhxxp", "http", _BRACKET_DOT.sub(".", _BRACKET_AT.sub("@", text)))
+    emails = _unique(EMAIL_RE.findall(clear))
+    upi = [u for u in UPI_RE.findall(clear) if not any(u in e for e in emails)]
+    upi = _unique(upi + [f"{m['name']}@{m['bank']}" for m in _SPOKEN_UPI.finditer(clear)
+                         if re.search(r"[\d.]", m["name"]) or m["bank"].lower() in _UPI_BANKS])
+    links = URL_RE.findall(clear)
+    links = _unique(links + BARE_URL_RE.findall(URL_RE.sub(" ", clear)))
 
     utrs, accounts, rest = [], [], text
     for m in UTR_RE.finditer(text):
@@ -62,12 +88,12 @@ def extract_indicators(text):
             rest = rest[:m.start()] + " " * (m.end() - m.start()) + rest[m.end():]
     numbers = rest
     for m in ACCOUNT_RE.finditer(rest):
-        accounts.append(re.sub(r"\D", "", plain_digits(m["before"] or m["ifsc"])))
+        accounts.append(re.sub(r"\D", "", plain_digits(m[m.lastgroup])))
         numbers = numbers[:m.start()] + " " * (m.end() - m.start()) + numbers[m.end():]
     # search for phones only in what is left, so an account number is not also read as a phone
     return {
         "Links": links,
-        "Phone numbers": _unique(plain_digits(p) for p in PHONE_RE.findall(numbers)),
+        "Phone numbers": _unique(_phone(p) for p in PHONE_RE.findall(numbers) if sum(c.isdigit() for c in p) >= 3),
         "UPI IDs": upi,
         "Emails": emails,
         "Bank accounts": _unique(accounts),

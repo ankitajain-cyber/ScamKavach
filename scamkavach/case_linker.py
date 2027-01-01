@@ -70,7 +70,9 @@ def compute_sha256(data: bytes | str) -> str:
 
 def normalize_indicator(indicator_type: str, value: str) -> str:
     val = (value or "").strip()
-    if indicator_type in ("Links", "UPI IDs", "Emails"):
+    if indicator_type == "Links":       # http://x.in/a, https://www.x.in/a/ and x.in/a are the same link
+        val = re.sub(r"^(?:https?://)?(?:www\.)?", "", val.lower().rstrip(".,;:)")).rstrip("/")
+    elif indicator_type in ("UPI IDs", "Emails"):
         val = val.lower().rstrip(".,;:)")
     elif indicator_type == "Phone numbers":
         digits = "".join(ch for ch in val if ch.isdigit())
@@ -89,6 +91,25 @@ def normalize_indicator(indicator_type: str, value: str) -> str:
 def indicator_digest(indicator_type: str, normalized_value: str, key: Optional[bytes] = None) -> str:
     msg = f"{indicator_type}|{normalized_value}".encode("utf-8")
     return hmac.new(key or _secret_key(), msg, hashlib.sha256).hexdigest()
+
+
+def _older_forms(indicator_type: str, norm: str) -> List[str]:
+    """Earlier versions stored links exactly as written, so searches also try the usual spellings."""
+    if indicator_type != "Links":
+        return []
+    return [f"{start}{norm}{end}" for start in ("", "http://", "https://", "www.", "http://www.", "https://www.")
+            for end in ("", "/") if start or end]
+
+
+_COMMON_SITES = set("""google.com amazon.in amazon.com flipkart.com whatsapp.com facebook.com youtube.com instagram.com
+telegram.org sbi.co.in onlinesbi.sbi hdfcbank.com icicibank.com axisbank.com npci.org.in paytm.com phonepe.com
+rbi.org.in""".split())
+
+
+def _is_common_site(indicator_type: str, norm: str) -> bool:
+    """Government sites and the home pages of well-known companies appear in unrelated complaints."""
+    host = norm.split("/")[0]
+    return indicator_type == "Links" and (host.endswith((".gov.in", ".nic.in")) or norm in _COMMON_SITES)
 
 
 def redact(indicator_type: str, value: str) -> str:
@@ -126,9 +147,24 @@ def _flatten_indicators(indicators: Optional[Dict[str, List[str]]], key: bytes) 
     for ind_type, values in (indicators or {}).items():
         for raw_val in values or []:
             norm = normalize_indicator(ind_type, raw_val)
-            if norm:
+            if norm and not _is_common_site(ind_type, norm):
                 rows.add((ind_type, indicator_digest(ind_type, norm, key), redact(ind_type, norm)))
     return sorted(rows)
+
+
+def _search_rows(conn, indicators: Optional[Dict[str, List[str]]], keys: List[bytes]) -> List[tuple]:
+    """(type, digest, preview) for every form an earlier case may have stored, minus ignored details."""
+    ignored = {(r["indicator_type"], r["indicator_value"]) for r in conn.query(
+        "SELECT indicator_type, indicator_value FROM ignored_details")}
+    rows = []
+    for ind_type, values in (indicators or {}).items():
+        for norm in sorted({normalize_indicator(ind_type, v) for v in values or []} - {""}):
+            if _is_common_site(ind_type, norm):
+                continue
+            digests = [indicator_digest(ind_type, form, key) for key in keys for form in [norm, *_older_forms(ind_type, norm)]]
+            if not any((ind_type, d) in ignored for d in digests):
+                rows += [(ind_type, d, redact(ind_type, norm)) for d in digests]
+    return rows
 
 
 def _generate_case_id(seed: str) -> str:
@@ -145,7 +181,7 @@ def find_linked_cases(
     db_path: Path = DEFAULT_DB_PATH,
 ) -> List[Dict[str, Any]]:
     """Earlier cases sharing an indicator, the same script fingerprint, or two or more scam stages."""
-    pairs = [p for key in _search_keys() for p in _flatten_indicators(indicators, key)]
+    keys = _search_keys()
     target_stages = {s.strip() for s in (stages or []) if s and s.strip()}
     script_hash = compute_script_fingerprint(raw_text) if (raw_text or "").strip() else ""
     matches: Dict[str, Dict[str, Any]] = {}
@@ -166,7 +202,7 @@ def find_linked_cases(
         return matches[cid]
 
     with db.connect(db_path) as conn:
-        for ind_type, digest, preview in pairs:
+        for ind_type, digest, preview in _search_rows(conn, indicators, keys):
             rows = conn.query(
                 """SELECT DISTINCT c.case_id, c.created_at, c.risk_level, c.metadata_json
                    FROM indicators i JOIN cases c ON c.case_id = i.case_id
@@ -235,6 +271,28 @@ def record_case(
             [(final_id, t, d, p) for t, d, p in pairs],
         )
     return {"case_id": final_id, "stored_indicator_count": len(pairs)}
+
+
+def load_ignored(db_path: Path = DEFAULT_DB_PATH) -> List[dict]:
+    """Details marked as not suspicious, newest first."""
+    with db.connect(db_path) as conn:
+        return conn.query("SELECT indicator_type, indicator_value, indicator_preview, reason, created_at "
+                          "FROM ignored_details ORDER BY created_at DESC")
+
+
+def ignore_detail(indicator_type: str, digest: str, preview: str, reason: str, db_path: Path = DEFAULT_DB_PATH):
+    """Stop a detail from joining cases. The cases keep it, so restore_detail() undoes this fully."""
+    if not reason.strip():
+        raise ValueError("A reason is required.")
+    with db.connect(db_path) as conn:
+        conn.execute("INSERT INTO ignored_details (indicator_type, indicator_value, indicator_preview, reason, created_at) "
+                     "VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                     (indicator_type, digest, preview, reason.strip()[:200], datetime.now(timezone.utc).isoformat()))
+
+
+def restore_detail(indicator_type: str, digest: str, db_path: Path = DEFAULT_DB_PATH):
+    with db.connect(db_path) as conn:
+        conn.execute("DELETE FROM ignored_details WHERE indicator_type = ? AND indicator_value = ?", (indicator_type, digest))
 
 
 def match_rows(case_id: str, text: str, key: bytes) -> List[tuple]:

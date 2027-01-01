@@ -5,17 +5,18 @@ ScamKavach checks a suspicious SMS, email or chat, explains the warning signs in
 
 ### What it does
 - **Risk check:** an AI verdict (or the built-in offline model) plus rule-based checks for urgency, OTP requests, fake authority, threats and payment demands. Strong rule evidence always counts, so a message cannot talk the AI into calling it safe.
-- **Indicator extraction:** links, phone numbers (also spaced-out or in Hindi digits), UPI IDs, emails, bank accounts, UTRs and IP addresses, with links shown defanged (`hxxps://bad[.]example`) so they can't be clicked by mistake.
+- **Indicator extraction:** links, phone numbers (also spaced-out, in Hindi digits or with letters for digits), UPI IDs, emails, bank accounts, UTRs and IP addresses, with links shown defanged (`hxxps://bad[.]example`) so they can't be clicked by mistake.
 - **English and Hindi explanations** of the manipulation tactics, with clear next steps (1930, cybercrime.gov.in, Chakshu).
 - **Reports:** a PDF and an HTML report with the SHA-256 hash of the analyzed text. The hash lets anyone confirm the exact text that was analyzed; it does not prove who sent the message and does not stop a downloaded report from being edited.
 - **Screenshot reading (OCR)** for Hindi and English.
 - **Chat analysis:** keyword-based detection of scam stages (trust, panic, isolation, payment) in a pasted chat.
 - **Case linking:** finds saved cases with the same indicators or message template. Cases are saved only when someone presses **Save as case**.
-- **Networks:** groups saved cases that are connected through shared details, even when two cases have nothing in common directly. Try **Demo: find the network** in the app: 30 invented complaints from `data/demo_complaints.json`, no setup needed.
+- **Networks:** groups saved cases that are connected through shared details, even when two cases have nothing in common directly. Try **Demo: find the network** in the app: 30 invented complaints from `data/demo_complaints.json`, no setup needed. Investigators can mark an innocent shared detail, such as a courier's number, as not suspicious so that it stops joining cases.
 
 ### Works without the Gemini API
 ScamKavach does not depend on one AI service. Each check tries, in order:
 1. **Google Gemini**, when `GEMINI_API_KEY` is set and quota is left.
+   After a failed AI call, the app stops calling Gemini for 1 to 30 minutes, so checks stay fast.
 2. **The built-in offline model**, a TF-IDF + logistic-regression classifier stored as plain JSON in `scamkavach/models/offline_model.json`. It runs in pure Python with no key, no internet and no extra packages, and shows the words it weighed most.
 3. **The rules engine**, transparent Hindi/Hinglish/English patterns for digital arrest, KYC, OTP, job/task, investment, remote-access, refund and utility-disconnection scams.
 
@@ -55,6 +56,7 @@ scamkavach/             core package
   rules.py              rule-based checks
   masking.py            masks sensitive numbers before text leaves the app
   indicators.py         extracts links, phone numbers, UPI IDs, emails, bank accounts and UTRs
+  ai_pause.py           stops calling the AI for a while after it fails
   network.py            groups cases connected by shared details
   chat_analysis.py      whole-chat scam-stage analysis
   login_guard.py        locks sign-in after repeated wrong passwords
