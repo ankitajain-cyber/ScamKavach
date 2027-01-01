@@ -149,7 +149,7 @@ def _tag(msg: Message):
                 msg.stage_evidence[st] = m.group(0)
                 break
     msg.stages = sorted(msg.stage_evidence)
-    msg.model_prob = offline_model.scam_probability(msg.text) if offline_model and offline_model.available() else 0.0
+    msg.model_prob = offline_model.assess(msg.text)[0] if offline_model and offline_model.available() else 0.0
     msg.risk = max(round(0.6 * msg.model_prob * 100 + 0.4 * rules["score"]), rules["score"] if rules["score"] >= 60 else 0)
     msg.compliance = [name for name, p in _COMPLIANCE if re.search(p, msg.text)]
     # a single weak cue in an otherwise harmless message ("abhi", "offer") is not a scam stage
@@ -201,7 +201,7 @@ def analyze_chat(raw: str, other_party: Optional[str] = None) -> dict:
             if num not in iocs["Phone numbers"]:
                 iocs["Phone numbers"].append(num)
     whole_rules = check_rules(joined)
-    model_prob = offline_model.scam_probability(joined) if offline_model and offline_model.available() and joined else 0.0
+    model_prob = offline_model.assess(joined)[0] if offline_model and offline_model.available() and joined else 0.0
     stage_score = {0: 0, 1: 15, 2: 35, 3: 55, 4: 70, 5: 85}[furthest] + 5 * max(0, len(reached) - 2)
     risk = min(100, max(round(0.4 * model_prob * 100 + 0.3 * whole_rules["score"] + 0.3 * stage_score), stage_score if len(reached) >= 3 else 0))
     if compliance:

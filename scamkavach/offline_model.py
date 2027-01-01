@@ -11,6 +11,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from .rules import suspicious_part
+
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "offline_model.json"
 _MODEL = None
 _TOKEN = re.compile(r"(?u)\b\w\w+\b")      # scikit-learn's default token pattern
@@ -108,3 +110,14 @@ def explain(text: str, top: int = 5):
         if len(drivers) == top:
             break
     return 1.0 / (1.0 + math.exp(-z)), drivers
+
+
+def assess(text: str):
+    """Like explain(), but friendly sentences cannot dilute a scam.
+
+    The sentences where a rule fires are also scored alone, and the higher result counts.
+    """
+    whole, part = explain(text), suspicious_part(text)
+    if not part or part == (text or "").strip():
+        return whole
+    return max(whole, explain(part), key=lambda r: r[0])

@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -69,14 +70,22 @@ def compute_sha256(data: bytes | str) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+_CASE_SENSITIVE_HOSTS = {"bit.ly", "cutt.ly", "rb.gy", "is.gd", "t.co", "goo.gl"}
+
+
 def normalize_indicator(indicator_type: str, value: str) -> str:
     val = (value or "").strip()
     if indicator_type == "Links":       # http://x.in/a, https://www.x.in/a/ and x.in/a are the same link
-        val = re.sub(r"^(?:https?://)?(?:www\.)?", "", val.lower().rstrip(".,;:)")).rstrip("/")
+        val = re.sub(r"(?i)^(?:https?://)?(?:www\.)?", "", val.rstrip(".,;:)")).rstrip("/")
+        host, slash, path = val.partition("/")
+        # bit.ly/AbC and bit.ly/aBc are two different links
+        val = host.lower() + slash + (path if host.lower() in _CASE_SENSITIVE_HOSTS else path.lower())
     elif indicator_type in ("UPI IDs", "Emails"):
         val = val.lower().rstrip(".,;:)")
     elif indicator_type == "Phone numbers":
         digits = "".join(ch for ch in val if ch.isdigit())
+        if len(digits) == 14 and digits.startswith("0091"):
+            digits = digits[2:]
         if len(digits) == 12 and digits.startswith("91"):
             digits = digits[2:]
         if len(digits) == 11 and digits.startswith("0"):
@@ -98,8 +107,9 @@ def _older_forms(indicator_type: str, norm: str) -> List[str]:
     """Earlier versions stored links exactly as written, so searches also try the usual spellings."""
     if indicator_type != "Links":
         return []
-    return [f"{start}{norm}{end}" for start in ("", "http://", "https://", "www.", "http://www.", "https://www.")
-            for end in ("", "/") if start or end]
+    return [f for f in dict.fromkeys(
+        f"{start}{form}{end}" for form in (norm, norm.lower())      # they also stored links in lower case
+        for start in ("", "http://", "https://", "www.", "http://www.", "https://www.") for end in ("", "/")) if f != norm]
 
 
 _COMMON_SITES = set("""google.com amazon.in amazon.com flipkart.com whatsapp.com facebook.com youtube.com instagram.com
@@ -107,8 +117,10 @@ telegram.org sbi.co.in onlinesbi.sbi hdfcbank.com icicibank.com axisbank.com npc
 rbi.org.in""".split())
 
 
-def _is_common_site(indicator_type: str, norm: str) -> bool:
-    """Government sites and the home pages of well-known companies appear in unrelated complaints."""
+def _never_links(indicator_type: str, norm: str) -> bool:
+    """Details that appear in unrelated complaints: filler such as 9999999999, government sites, company home pages."""
+    if indicator_type in ("Phone numbers", "Bank accounts", "UTRs"):
+        return len(set(norm)) == 1
     host = norm.split("/")[0]
     return indicator_type == "Links" and (host.endswith((".gov.in", ".nic.in")) or norm in _COMMON_SITES)
 
@@ -134,12 +146,31 @@ def station_id() -> str:
     return str(db._setting("STATION_ID", "web") or "web")[:40]
 
 
+MIN_TEMPLATE_WORDS = 4      # shorter messages are too alike to count as a shared template
+
+
+def _other_script_words(text: str) -> set:
+    """Words written in neither Latin nor Devanagari letters, such as Tamil or Bengali."""
+    kept = []
+    for ch in text:
+        kind = unicodedata.category(ch)
+        if kind != "Cf":            # invisible joiners are part of a word
+            kept.append(ch if kind[0] in "LM" and ord(ch) > 0x24F and not 0x900 <= ord(ch) <= 0x97F else " ")
+    return {w for w in "".join(kept).split() if len(w) >= 3}
+
+
 def compute_script_fingerprint(raw_text: str) -> str:
-    """Short deterministic fingerprint for repeated scam templates (numbers and links removed)."""
+    """Short deterministic fingerprint for repeated scam templates (numbers and links removed).
+
+    "" when there are too few words. Latin and Devanagari text gives the same value as in
+    earlier versions, so old cases still match.
+    """
     cleaned = (raw_text or "").lower()
     cleaned = re.sub(r"https?://\S+|www\.\S+", " ", cleaned)
     cleaned = re.sub(r"\d+", " ", cleaned)
-    tokens = sorted(set(re.findall(r"[a-zऀ-ॿ]{3,}", cleaned)))
+    tokens = sorted(set(re.findall(r"[a-zऀ-ॿ]{3,}", cleaned)) | _other_script_words(cleaned))
+    if len(tokens) < MIN_TEMPLATE_WORDS:
+        return ""
     return hashlib.sha256(" ".join(tokens).encode("utf-8")).hexdigest()[:16]
 
 
@@ -148,7 +179,7 @@ def _flatten_indicators(indicators: Optional[Dict[str, List[str]]], key: bytes) 
     for ind_type, values in (indicators or {}).items():
         for raw_val in values or []:
             norm = normalize_indicator(ind_type, raw_val)
-            if norm and not _is_common_site(ind_type, norm):
+            if norm and not _never_links(ind_type, norm):
                 rows.add((ind_type, indicator_digest(ind_type, norm, key), redact(ind_type, norm)))
     return sorted(rows)
 
@@ -160,7 +191,7 @@ def _search_rows(conn, indicators: Optional[Dict[str, List[str]]], keys: List[by
     rows = []
     for ind_type, values in (indicators or {}).items():
         for norm in sorted({normalize_indicator(ind_type, v) for v in values or []} - {""}):
-            if _is_common_site(ind_type, norm):
+            if _never_links(ind_type, norm):
                 continue
             digests = [indicator_digest(ind_type, form, key) for key in keys for form in [norm, *_older_forms(ind_type, norm)]]
             if not any((ind_type, d) in ignored for d in digests):
@@ -210,20 +241,26 @@ def find_linked_cases(
         return matches[cid]
 
     with db.connect(db_path) as conn:
-        for ind_type, digest, preview in _search_rows(conn, indicators, keys):
-            rows = conn.query(
-                """SELECT DISTINCT c.case_id, c.created_at, c.risk_level, c.metadata_json
-                   FROM indicators i JOIN cases c ON c.case_id = i.case_id
-                   WHERE i.indicator_type = ? AND i.indicator_value = ? AND i.case_id != ?""",
-                (ind_type, digest, exclude_case_id),
-            )
-            for r in rows:
-                e = entry(r)
-                label = f"{ind_type}: {preview}"
-                if label not in e["matched_indicators"]:
-                    e["matched_indicators"].append(label)
-                if ind_type == "UTRs" and SAME_UTR not in e["repeat"]:
-                    e["repeat"].append(SAME_UTR)
+        wanted = {(t, d): p for t, d, p in _search_rows(conn, indicators, keys)}
+        order = {pair: n for n, pair in enumerate(wanted)}
+        digests, types, rows = [d for _, d in wanted], sorted({t for t, _ in wanted}), []
+        for k in range(0, len(digests), 500):
+            chunk = digests[k:k + 500]
+            rows += conn.query(
+                f"""SELECT DISTINCT i.indicator_type, i.indicator_value, c.case_id, c.created_at, c.risk_level, c.metadata_json
+                    FROM indicators i JOIN cases c ON c.case_id = i.case_id
+                    WHERE i.indicator_type IN ({','.join('?' * len(types))})
+                      AND i.indicator_value IN ({','.join('?' * len(chunk))}) AND i.case_id != ?""",
+                (*types, *chunk, exclude_case_id))
+        rows = [r for r in rows if (r["indicator_type"], r["indicator_value"]) in wanted]
+        for r in sorted(rows, key=lambda r: order[(r["indicator_type"], r["indicator_value"])]):
+            ind_type, preview = r["indicator_type"], wanted[(r["indicator_type"], r["indicator_value"])]
+            e = entry(r)
+            label = f"{ind_type}: {preview}"
+            if label not in e["matched_indicators"]:
+                e["matched_indicators"].append(label)
+            if ind_type == "UTRs" and SAME_UTR not in e["repeat"]:
+                e["repeat"].append(SAME_UTR)
 
         if target_stages or script_hash or hashes:
             for r in conn.query(
@@ -320,9 +357,10 @@ def _no_database(db_path) -> bool:
 def count_cases(db_path: Path = DEFAULT_DB_PATH) -> Dict[str, int]:
     """Totals over every saved case."""
     if _no_database(db_path):
-        return {"cases": 0, "templates": 0, "indicators": 0}
+        return {"cases": 0, "repeated": 0, "indicators": 0}
     with db.connect(db_path) as conn:
-        return conn.query("SELECT COUNT(*) AS cases, COUNT(DISTINCT script_hash) AS templates, "
+        return conn.query("SELECT COUNT(*) AS cases, "
+                          "COUNT(NULLIF(script_hash, '')) - COUNT(DISTINCT NULLIF(script_hash, '')) AS repeated, "
                           "(SELECT COUNT(*) FROM indicators) AS indicators FROM cases")[0]
 
 
