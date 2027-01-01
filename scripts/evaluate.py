@@ -51,7 +51,7 @@ def gemini_risk(text, rule_score):
         result = analyze_message(text)
         if "error" not in result:
             break
-        if "429" not in result["error"] and "RESOURCE_EXHAUSTED" not in result["error"]:
+        if result.get("_reason") != "rate_limited":
             raise RuntimeError(result["error"])
         time.sleep(30 * (attempt + 1))
     else:

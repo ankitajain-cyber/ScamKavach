@@ -9,7 +9,10 @@ Privacy design
   (e.g. "98XXXXXX10") is kept for display to authorised users.
 * The HMAC key comes from the CASE_LINK_KEY environment variable or
   Streamlit secret. Keep it secret: anyone with the key and the database
-  could test guesses against the digests.
+  could test guesses against the digests. Without a private key, cases are
+  neither saved nor linked; message checks still work.
+* Cases saved under an older key still link: searches also try the old public
+  default key and CASE_LINK_OLD_KEY. New cases are only saved with CASE_LINK_KEY.
 """
 import hashlib
 import hmac
@@ -23,18 +26,40 @@ from typing import Any, Dict, List, Optional
 from . import db
 
 DEFAULT_DB_PATH = db.SQLITE_PATH   # used only when DATABASE_URL is not set
-_DEV_KEY = "scamkavach-local-dev-key-change-me"
+MIN_KEY_LENGTH = 32
+# Earlier versions used this key when none was set. It is public, so it is only ever
+# used to find cases saved back then, never to save new ones.
+_OLD_PUBLIC_KEY = "scamkavach-local-dev-key-change-me"
+
+
+class CaseKeyError(RuntimeError):
+    """CASE_LINK_KEY is missing or unsafe, so cases cannot be saved or linked."""
+
+
+def key_problem() -> str:
+    """Why CASE_LINK_KEY cannot be used, or "" when it is fine. Never includes the key."""
+    key = str(db._setting("CASE_LINK_KEY", "") or "")
+    if not key.strip():
+        return "CASE_LINK_KEY is not set."
+    if key.strip() == _OLD_PUBLIC_KEY or key.strip().startswith("generate-with"):
+        return "CASE_LINK_KEY is a public example value."
+    if len(key.strip()) < MIN_KEY_LENGTH:
+        return f"CASE_LINK_KEY is shorter than {MIN_KEY_LENGTH} characters."
+    return ""
 
 
 def _secret_key() -> bytes:
-    key = os.getenv("CASE_LINK_KEY")
-    if not key:
-        try:
-            import streamlit as st  # optional: only when running inside the app
-            key = st.secrets.get("CASE_LINK_KEY")
-        except Exception:
-            key = None
-    return (key or _DEV_KEY).encode("utf-8")
+    problem = key_problem()
+    if problem:
+        raise CaseKeyError(problem)
+    return str(db._setting("CASE_LINK_KEY")).encode("utf-8")
+
+
+def _search_keys() -> List[bytes]:
+    """The current key first, then the older ones that saved cases may have used."""
+    old = str(db._setting("CASE_LINK_OLD_KEY", "") or "")
+    keys = [_secret_key(), _OLD_PUBLIC_KEY.encode("utf-8")] + ([old.encode("utf-8")] if old else [])
+    return list(dict.fromkeys(keys))
 
 
 def compute_sha256(data: bytes | str) -> str:
@@ -59,9 +84,9 @@ def normalize_indicator(indicator_type: str, value: str) -> str:
     return val
 
 
-def indicator_digest(indicator_type: str, normalized_value: str) -> str:
+def indicator_digest(indicator_type: str, normalized_value: str, key: Optional[bytes] = None) -> str:
     msg = f"{indicator_type}|{normalized_value}".encode("utf-8")
-    return hmac.new(_secret_key(), msg, hashlib.sha256).hexdigest()
+    return hmac.new(key or _secret_key(), msg, hashlib.sha256).hexdigest()
 
 
 def redact(indicator_type: str, value: str) -> str:
@@ -92,13 +117,13 @@ def compute_script_fingerprint(raw_text: str) -> str:
     return hashlib.sha256(" ".join(tokens).encode("utf-8")).hexdigest()[:16]
 
 
-def _flatten_indicators(indicators: Optional[Dict[str, List[str]]]) -> List[tuple]:
+def _flatten_indicators(indicators: Optional[Dict[str, List[str]]], key: bytes) -> List[tuple]:
     rows = set()
     for ind_type, values in (indicators or {}).items():
         for raw_val in values or []:
             norm = normalize_indicator(ind_type, raw_val)
             if norm:
-                rows.add((ind_type, indicator_digest(ind_type, norm), redact(ind_type, norm)))
+                rows.add((ind_type, indicator_digest(ind_type, norm, key), redact(ind_type, norm)))
     return sorted(rows)
 
 
@@ -116,7 +141,7 @@ def find_linked_cases(
     db_path: Path = DEFAULT_DB_PATH,
 ) -> List[Dict[str, Any]]:
     """Earlier cases sharing an indicator, the same script fingerprint, or two or more scam stages."""
-    pairs = _flatten_indicators(indicators)
+    pairs = [p for key in _search_keys() for p in _flatten_indicators(indicators, key)]
     target_stages = {s.strip() for s in (stages or []) if s and s.strip()}
     script_hash = compute_script_fingerprint(raw_text) if (raw_text or "").strip() else ""
     matches: Dict[str, Dict[str, Any]] = {}
@@ -185,7 +210,7 @@ def record_case(
     """Store one case. raw_text is used only to compute the script fingerprint and is not saved."""
     text_sha256 = text_sha256 or (compute_sha256(raw_text) if raw_text else "")
     final_id = case_id or _generate_case_id(text_sha256 or image_sha256)
-    pairs = _flatten_indicators(indicators)
+    pairs = _flatten_indicators(indicators, _secret_key())
     meta = {
         "source_type": source_type,
         "text_sha256": text_sha256,

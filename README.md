@@ -32,7 +32,8 @@ Training data: the [UCI SMS Spam Collection](https://archive.ics.uci.edu/dataset
 ### Privacy and security design
 - Phone, Aadhaar, card, account and PAN numbers, OTPs, CVVs and passwords are masked before any text is sent to the AI. Masking is pattern-based and can miss things.
 - **The message text is never stored.** For case linking, indicators are stored only as keyed HMAC-SHA256 fingerprints with a redacted preview.
-- The case database is visible only to signed-in investigators (`ADMIN_PASSWORD`). It is off when no password is set.
+- Cases are saved and linked only when a private `CASE_LINK_KEY` (32+ characters) is set. Without one, checks still work but nothing is saved. Cases saved by earlier versions still link.
+- The case database is visible only to signed-in investigators (`ADMIN_PASSWORD`). It is off when no password is set. Five wrong passwords lock sign-in for 15 minutes for everyone; the count resets if the app restarts.
 - AI use is limited per session and per day across all users (`DAILY_AI_LIMIT`).
 - Untrusted text (messages, AI output, news headlines) is escaped before display.
 
@@ -42,7 +43,7 @@ pip install -r requirements.txt          # also install the tesseract-ocr system
 cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then fill in the values
 streamlit run app.py
 ```
-Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY` (optional), `CASE_LINK_KEY`, `DATABASE_URL`, `STATION_ID`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
+Settings (environment variables or Streamlit secrets): `GEMINI_API_KEY` (optional), `CASE_LINK_KEY`, `CASE_LINK_OLD_KEY` (only after changing the key), `DATABASE_URL`, `STATION_ID`, `ADMIN_PASSWORD`, `DAILY_AI_LIMIT`, and optionally `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL`.
 
 ### Project layout
 ```
@@ -54,6 +55,7 @@ scamkavach/             core package
   masking.py            masks sensitive numbers before text leaves the app
   indicators.py         extracts links, phone numbers, UPI IDs and emails
   chat_analysis.py      whole-chat scam-stage analysis
+  login_guard.py        locks sign-in after repeated wrong passwords
   case_linker.py, db.py case recording and linking (PostgreSQL or SQLite)
   report.py, ocr.py, theme.py, examples.py
 data/                   threat patterns, cached example results, labelled messages
